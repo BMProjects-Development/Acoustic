@@ -6,6 +6,8 @@
   "mixins": [
   ],
   "client": [
+    "MixinSoundBufferLibrary",
+    "MixinSoundEngine"
   ],
   "injectors": {
     "defaultRequire": 1
