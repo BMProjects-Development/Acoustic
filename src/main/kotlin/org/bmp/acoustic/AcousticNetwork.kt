@@ -15,6 +15,9 @@ import org.bmp.acoustic.client.AcousticClientManager
  * @param endOffset   -1f = до конца файла
  * @param fadeIn      секунд нарастания громкости (0 = мгновенно)
  * @param fadeOut     секунд затухания перед концом (0 = мгновенно)
+ * @param exclusive   если true, звук блокирует запуск других Acoustic-звуков до завершения
+ * @param priority    приоритет музыкального арбитража; vanilla music имеет приоритет 0
+ * @param priorityFadeOut секунд затухания вытесняемой музыки
  */
 data class PlayAcousticSoundPayload(
     val instanceId: String,
@@ -26,6 +29,9 @@ data class PlayAcousticSoundPayload(
     val pitch: Float,
     val fadeIn: Float,
     val fadeOut: Float,
+    val exclusive: Boolean,
+    val priority: Int,
+    val priorityFadeOut: Float,
 ) : CustomPacketPayload {
 
     companion object {
@@ -44,6 +50,9 @@ data class PlayAcousticSoundPayload(
                     pitch = buf.readFloat(),
                     fadeIn = buf.readFloat(),
                     fadeOut = buf.readFloat(),
+                    exclusive = buf.readBoolean(),
+                    priority = buf.readInt(),
+                    priorityFadeOut = buf.readFloat(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: PlayAcousticSoundPayload) {
@@ -56,6 +65,9 @@ data class PlayAcousticSoundPayload(
                     buf.writeFloat(v.pitch)
                     buf.writeFloat(v.fadeIn)
                     buf.writeFloat(v.fadeOut)
+                    buf.writeBoolean(v.exclusive)
+                    buf.writeInt(v.priority)
+                    buf.writeFloat(v.priorityFadeOut)
                 }
             }
     }

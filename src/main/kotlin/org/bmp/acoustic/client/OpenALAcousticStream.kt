@@ -1,5 +1,6 @@
 package org.bmp.acoustic.client
 
+import com.mojang.logging.LogUtils
 import net.minecraft.client.sounds.AudioStream
 import org.lwjgl.stb.STBVorbis
 import org.lwjgl.stb.STBVorbisInfo
@@ -7,7 +8,11 @@ import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.ShortBuffer
 import javax.sound.sampled.AudioFormat
+
+private val LOGGER = LogUtils.getLogger()
 
 class OpenALAcousticStream(
     inputStream: InputStream,
@@ -21,7 +26,9 @@ class OpenALAcousticStream(
     private var fileBuffer: ByteBuffer? = null
     private var isClosed = false
 
-    private var loopsCompleted = 0
+    private var timeline: AcousticPlaybackTimeline? = null
+    private var loopState: AcousticLoopState? = null
+    private var decodedEndReached = false
 
     init {
         try {
@@ -45,10 +52,22 @@ class OpenALAcousticStream(
                 format = AudioFormat(sampleRate.toFloat(), 16, channels, true, false)
             }
 
+            timeline = AcousticPlaybackTimeline(
+                sampleRate = sampleRate,
+                totalSamples = STBVorbis.stb_vorbis_stream_length_in_samples(handle),
+                startSeconds = instance.startOffset,
+                endSeconds = instance.endOffset,
+                fadeInSeconds = instance.fadeInSeconds,
+                fadeOutSeconds = instance.fadeOutSeconds,
+            )
+            loopState = AcousticLoopState(instance.loopCount)
+
             seekToStart()
         } catch (e: Exception) {
-            e.printStackTrace()
+            LOGGER.warn("Failed to open acoustic stream {}", instance.soundId, e)
             isClosed = true
+            decodedEndReached = true
+            instance.onStreamFailed()
             if (!::format.isInitialized)
                 format = AudioFormat(48000f, 16, 2, true, false)
         }
@@ -57,44 +76,53 @@ class OpenALAcousticStream(
     override fun getFormat(): AudioFormat = format
 
     override fun read(size: Int): ByteBuffer {
-        val result = MemoryUtil.memAlloc(size)
+        val result = MemoryUtil.memAlloc(size).order(ByteOrder.nativeOrder())
+        val playbackTimeline = timeline
 
-        if (isClosed || handle == 0L) {
+        if (isClosed || handle == 0L || decodedEndReached ||
+            playbackTimeline == null || playbackTimeline.segmentLengthSamples <= 0
+        ) {
+            markDecodedEnd()
             result.limit(0)
             return result
         }
 
         var bytesWritten = 0
 
-        while (bytesWritten < size) {
+        while (bytesWritten < size && !decodedEndReached) {
             val currentSample = STBVorbis.stb_vorbis_get_sample_offset(handle)
-            var maxSamples = (size - bytesWritten) / (2 * channels)
+            var maxSamples = (size - bytesWritten) / (Short.SIZE_BYTES * channels)
             if (maxSamples <= 0) break
 
-            if (instance.endOffset > 0f) {
-                val endSample = (instance.endOffset * sampleRate).toInt()
-                val remaining = endSample - currentSample
-                if (remaining <= 0) {
-                    if (tryLoop()) continue else break
-                }
-                maxSamples = minOf(maxSamples, remaining)
+            val remaining = playbackTimeline.segmentEndSample - currentSample
+            if (remaining <= 0) {
+                if (tryLoop()) continue
+
+                markDecodedEnd()
+                break
             }
+            maxSamples = minOf(maxSamples, remaining)
 
             val tempShorts = MemoryUtil.memAllocShort(maxSamples * channels)
+            try {
+                val samplesRead = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, channels, tempShorts)
 
-            val samplesRead = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, channels, tempShorts)
+                if (samplesRead <= 0) {
+                    if (tryLoop()) continue
 
-            if (samplesRead <= 0) {
+                    markDecodedEnd()
+                    break
+                }
+
+                val shortsCount = samplesRead * channels
+                tempShorts.limit(shortsCount)
+                applyPlaybackEnvelope(tempShorts, playbackTimeline, currentSample, samplesRead)
+                result.position(bytesWritten)
+                result.asShortBuffer().put(tempShorts)
+                bytesWritten += shortsCount * Short.SIZE_BYTES
+            } finally {
                 MemoryUtil.memFree(tempShorts)
-                if (tryLoop()) continue else break
             }
-
-            val shortsCount = samplesRead * channels
-            tempShorts.limit(shortsCount)
-            result.position(bytesWritten)
-            result.asShortBuffer().put(tempShorts)
-            bytesWritten += shortsCount * 2
-            MemoryUtil.memFree(tempShorts)
         }
 
         result.position(0)
@@ -103,20 +131,38 @@ class OpenALAcousticStream(
     }
 
     private fun tryLoop(): Boolean {
-        val count = instance.loopCount
-        if (count == 0) {
-            seekToStart()
-            return true
-        }
-        if (loopsCompleted >= count - 1) return false
-        loopsCompleted++
+        val loop = loopState ?: return false
+        if (!loop.shouldRestart()) return false
         seekToStart()
         return true
     }
 
     private fun seekToStart() {
-        val startSample = (instance.startOffset * sampleRate).toInt().coerceAtLeast(0)
-        STBVorbis.stb_vorbis_seek(handle, startSample)
+        STBVorbis.stb_vorbis_seek(handle, timeline?.segmentStartSample ?: 0)
+    }
+
+    private fun applyPlaybackEnvelope(
+        samples: ShortBuffer,
+        playbackTimeline: AcousticPlaybackTimeline,
+        firstSample: Int,
+        samplesRead: Int,
+    ) {
+        for (sampleIndex in 0 until samplesRead) {
+            val factor = playbackTimeline.volumeFactor(firstSample + sampleIndex)
+            if (factor >= 0.9999f) continue
+
+            val frameOffset = sampleIndex * channels
+            for (channel in 0 until channels) {
+                val index = frameOffset + channel
+                val scaled = (samples[index].toFloat() * factor).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                samples.put(index, scaled.toShort())
+            }
+        }
+    }
+
+    private fun markDecodedEnd() {
+        decodedEndReached = true
     }
 
     override fun close() {

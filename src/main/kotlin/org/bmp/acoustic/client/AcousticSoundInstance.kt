@@ -4,6 +4,7 @@ import net.minecraft.client.resources.sounds.Sound
 import net.minecraft.client.resources.sounds.SoundInstance
 import net.minecraft.client.sounds.SoundManager
 import net.minecraft.client.sounds.WeighedSoundEvents
+import net.minecraft.resources.ResourceLocation
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.sounds.SoundSource
 import net.minecraft.util.valueproviders.ConstantFloat
@@ -17,25 +18,28 @@ class AcousticSoundInstance(
     SoundInstance.createUnseededRandom(),
 ) {
     val soundId get() = payload.location
+    val streamLocation: ResourceLocation = ResourceLocation.fromNamespaceAndPath(
+        payload.location.namespace,
+        "sounds/${payload.location.path}.ogg",
+    )
     val startOffset get() = payload.startOffset
     val endOffset get() = payload.endOffset
     val loopCount get() = payload.loopCount
     val fadeInSeconds get() = payload.fadeIn
     val fadeOutSeconds get() = payload.fadeOut
+    val exclusive get() = payload.exclusive
+    val priority get() = payload.priority.coerceAtLeast(0)
+    val priorityFadeOutSeconds get() = payload.priorityFadeOut
+    val blocksMinecraftMusic get() = payload.exclusive || priority > 0
 
     private val targetVolume = payload.volume
-    private val fadeInTicks = (payload.fadeIn * 20f).toInt()
-    private val fadeOutTicks = (payload.fadeOut * 20f).toInt()
+    private var stopFadeElapsedTicks = 0
+    private var stopFadeTicks = 0
+    private var stopFadeStartVolume = targetVolume
 
-    private val totalExpectedTicks: Int = run {
-        if (payload.loopCount > 0 && payload.endOffset > 0f) {
-            val loopDuration = (payload.endOffset - payload.startOffset).coerceAtLeast(0f)
-            (loopDuration * payload.loopCount * 20f).toInt()
-        } else -1
-    }
+    @Volatile
+    private var streamFailed = false
 
-    private var ticksElapsed = 0
-    private var fadeOutEndTick = -1
     private var finished = false
 
     private val dummySound = Sound(
@@ -60,35 +64,44 @@ class AcousticSoundInstance(
         initSoundField(dummySound)
     }
 
-
     fun beginFadeOut(seconds: Float) {
-        val ticks = (seconds * 20f).toInt().coerceAtLeast(1)
-        fadeOutEndTick = ticksElapsed + ticks
+        if (seconds <= 0f) {
+            stopSound()
+            finishOnce()
+            return
+        }
+
+        stopFadeElapsedTicks = 0
+        stopFadeTicks = (seconds * 20f).toInt().coerceAtLeast(1)
+        stopFadeStartVolume = volume
+    }
+
+    fun onStreamFailed() {
+        streamFailed = true
     }
 
     override fun tick() {
         if (isStopped) {
-            if (!finished) {
-                finished = true
-                AcousticClientManager.onSoundFinished(payload.instanceId)
-            }
+            finishOnce()
             return
         }
 
-        ticksElapsed++
-
-        val finalTick: Int = when {
-            fadeOutEndTick > 0 -> fadeOutEndTick
-            totalExpectedTicks > 0 -> totalExpectedTicks
-            else -> -1
+        if (streamFailed) {
+            stopSound()
+            finishOnce()
+            return
         }
 
-        volume = computeVolume(ticksElapsed, finalTick)
-
-        if (fadeOutEndTick in 1..ticksElapsed) {
-            stopSound()
-            finished = true
-            AcousticClientManager.onSoundFinished(payload.instanceId)
+        if (stopFadeTicks > 0) {
+            stopFadeElapsedTicks++
+            val progress = stopFadeElapsedTicks.toFloat() / stopFadeTicks
+            volume = (stopFadeStartVolume * (1f - progress)).coerceIn(0f, targetVolume)
+            if (stopFadeElapsedTicks >= stopFadeTicks) {
+                stopSound()
+                finishOnce()
+            }
+        } else {
+            volume = targetVolume
         }
     }
 
@@ -101,20 +114,10 @@ class AcousticSoundInstance(
 
     override fun getSound(): Sound = dummySound
 
-    private fun computeVolume(elapsed: Int, total: Int): Float {
-        var vol = targetVolume
-
-        if (fadeInTicks > 0 && elapsed < fadeInTicks) {
-            vol *= elapsed.toFloat() / fadeInTicks
+    private fun finishOnce() {
+        if (!finished) {
+            finished = true
+            AcousticClientManager.onSoundFinished(payload.instanceId)
         }
-
-        if (fadeOutTicks > 0 && total > 0) {
-            val remaining = total - elapsed
-            if (remaining in 0 until fadeOutTicks) {
-                vol *= remaining.toFloat() / fadeOutTicks
-            }
-        }
-
-        return vol.coerceIn(0f, targetVolume)
     }
 }

@@ -5,6 +5,21 @@ import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.PacketDistributor
 import java.util.UUID
 
+private fun nonNegativeSeconds(seconds: Float): Float =
+    if (seconds.isFinite()) seconds.coerceAtLeast(0f) else 0f
+
+private fun endOffsetSeconds(seconds: Float): Float =
+    if (seconds.isFinite() && seconds >= 0f) seconds else -1f
+
+private fun unitVolume(volume: Float): Float =
+    if (volume.isFinite()) volume.coerceIn(0f, 1f) else 1f
+
+private fun playbackPitch(pitch: Float): Float =
+    if (pitch.isFinite()) pitch.coerceIn(0.5f, 2f) else 1f
+
+private fun soundPriority(priority: Int): Int =
+    priority.coerceAtLeast(0)
+
 /**
  * Серверный менеджер воспроизведения звуков.
  *
@@ -57,6 +72,12 @@ class SoundBuilder(
         private set
     var fadeOut: Float = 0f
         private set
+    var exclusive: Boolean = false
+        private set
+    var priority: Int = 0
+        private set
+    var priorityFadeOut: Float = 1f
+        private set
     var instanceId: String = UUID.randomUUID().toString()
         private set
 
@@ -77,19 +98,31 @@ class SoundBuilder(
     fun once() = apply { loopCount = 1 }
 
     /** Начало воспроизведения в секундах. */
-    fun start(seconds: Float) = apply { startOffset = seconds.coerceAtLeast(0f) }
+    fun start(seconds: Float) = apply { startOffset = nonNegativeSeconds(seconds) }
 
     /** Конец воспроизведения; -1 = до конца файла. */
-    fun end(seconds: Float) = apply { endOffset = seconds }
+    fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
 
-    fun volume(v: Float) = apply { volume = v.coerceIn(0f, 1f) }
-    fun pitch(p: Float)  = apply { pitch  = p.coerceIn(0.5f, 2f) }
+    fun volume(v: Float) = apply { volume = unitVolume(v) }
+    fun pitch(p: Float) = apply { pitch = playbackPitch(p) }
 
     /** Плавное нарастание громкости: 0 → target за [seconds] секунд. */
-    fun fadeIn(seconds: Float)  = apply { fadeIn  = seconds.coerceAtLeast(0f) }
+    fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
 
     /** Плавное затухание перед концом трека/цикла за [seconds] секунд. */
-    fun fadeOut(seconds: Float) = apply { fadeOut = seconds.coerceAtLeast(0f) }
+    fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
+
+    /**
+     * Если включено, звук участвует в музыкальном арбитраже и блокирует
+     * vanilla music до завершения или остановки.
+     */
+    fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
+
+    /** Приоритет музыкального арбитража. Vanilla music имеет приоритет 0. */
+    fun priority(value: Int) = apply { priority = soundPriority(value) }
+
+    /** За сколько секунд затухает музыка, вытесненная этим звуком по приоритету. */
+    fun priorityFadeOut(seconds: Float) = apply { priorityFadeOut = nonNegativeSeconds(seconds) }
 
     /** Задать пользовательский ID для последующей остановки звука. */
     fun withId(id: String) = apply { instanceId = id }
@@ -113,19 +146,26 @@ class SoundBuilder(
      * @return [instanceId] — используй его для последующего [AcousticSoundManager.stop].
      */
     fun execute(): String {
+        require(endOffset !in 0f..startOffset) {
+            "endOffset must be greater than startOffset or negative for EOF"
+        }
+
         val targets = condition?.let { players.filter(it) } ?: players
         if (targets.isEmpty()) return instanceId
 
         val payload = PlayAcousticSoundPayload(
-            instanceId  = instanceId,
-            location    = sound,
-            loopCount   = loopCount,
+            instanceId = instanceId,
+            location = sound,
+            loopCount = loopCount,
             startOffset = startOffset,
-            endOffset   = endOffset,
-            volume      = volume,
-            pitch       = pitch,
-            fadeIn      = fadeIn,
-            fadeOut     = fadeOut,
+            endOffset = endOffset,
+            volume = volume,
+            pitch = pitch,
+            fadeIn = fadeIn,
+            fadeOut = fadeOut,
+            exclusive = exclusive,
+            priority = priority,
+            priorityFadeOut = priorityFadeOut,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)
@@ -141,7 +181,7 @@ class StopBuilder(
     var fadeOut: Float = 0f
         private set
 
-    fun fadeOut(seconds: Float) = apply { fadeOut = seconds.coerceAtLeast(0f) }
+    fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
 
     fun execute() {
         val payload = StopAcousticSoundPayload(instanceId, fadeOut)
