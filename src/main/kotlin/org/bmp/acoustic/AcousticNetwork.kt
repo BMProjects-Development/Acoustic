@@ -104,6 +104,108 @@ data class StopAcousticSoundPayload(
     override fun type() = ID
 }
 
+data class UpdateAcousticSoundPayload(
+    val instanceId: String,
+    val loopCount: Int?,
+    val startOffset: Float?,
+    val endOffset: Float?,
+    val volume: AcousticFloatUpdate?,
+    val pitch: AcousticFloatUpdate?,
+    val fadeIn: Float?,
+    val fadeOut: Float?,
+    val exclusive: Boolean?,
+    val priority: Int?,
+    val priorityFadeOut: Float?,
+) : CustomPacketPayload {
+
+    fun hasPlaybackSettingsUpdate(): Boolean =
+        loopCount != null ||
+            startOffset != null ||
+            endOffset != null ||
+            fadeIn != null ||
+            fadeOut != null
+
+    companion object {
+        val ID = CustomPacketPayload.Type<UpdateAcousticSoundPayload>(
+            ResourceLocation.fromNamespaceAndPath("acoustic", "update_sound")
+        )
+        val CODEC: StreamCodec<RegistryFriendlyByteBuf, UpdateAcousticSoundPayload> =
+            object : StreamCodec<RegistryFriendlyByteBuf, UpdateAcousticSoundPayload> {
+                override fun decode(buf: RegistryFriendlyByteBuf) = UpdateAcousticSoundPayload(
+                    instanceId = buf.readUtf(),
+                    loopCount = buf.readNullableInt(),
+                    startOffset = buf.readNullableFloat(),
+                    endOffset = buf.readNullableFloat(),
+                    volume = buf.readNullableFloatUpdate(),
+                    pitch = buf.readNullableFloatUpdate(),
+                    fadeIn = buf.readNullableFloat(),
+                    fadeOut = buf.readNullableFloat(),
+                    exclusive = buf.readNullableBoolean(),
+                    priority = buf.readNullableInt(),
+                    priorityFadeOut = buf.readNullableFloat(),
+                )
+
+                override fun encode(buf: RegistryFriendlyByteBuf, v: UpdateAcousticSoundPayload) {
+                    buf.writeUtf(v.instanceId)
+                    buf.writeNullableInt(v.loopCount)
+                    buf.writeNullableFloat(v.startOffset)
+                    buf.writeNullableFloat(v.endOffset)
+                    buf.writeNullableFloatUpdate(v.volume)
+                    buf.writeNullableFloatUpdate(v.pitch)
+                    buf.writeNullableFloat(v.fadeIn)
+                    buf.writeNullableFloat(v.fadeOut)
+                    buf.writeNullableBoolean(v.exclusive)
+                    buf.writeNullableInt(v.priority)
+                    buf.writeNullableFloat(v.priorityFadeOut)
+                }
+            }
+    }
+
+    override fun type() = ID
+}
+
+private fun RegistryFriendlyByteBuf.readNullableInt(): Int? =
+    if (readBoolean()) readInt() else null
+
+private fun RegistryFriendlyByteBuf.writeNullableInt(value: Int?) {
+    writeBoolean(value != null)
+    if (value != null) writeInt(value)
+}
+
+private fun RegistryFriendlyByteBuf.readNullableFloat(): Float? =
+    if (readBoolean()) readFloat() else null
+
+private fun RegistryFriendlyByteBuf.writeNullableFloat(value: Float?) {
+    writeBoolean(value != null)
+    if (value != null) writeFloat(value)
+}
+
+private fun RegistryFriendlyByteBuf.readNullableBoolean(): Boolean? =
+    if (readBoolean()) readBoolean() else null
+
+private fun RegistryFriendlyByteBuf.writeNullableBoolean(value: Boolean?) {
+    writeBoolean(value != null)
+    if (value != null) writeBoolean(value)
+}
+
+private fun RegistryFriendlyByteBuf.readNullableFloatUpdate(): AcousticFloatUpdate? =
+    if (readBoolean()) {
+        AcousticFloatUpdate(
+            value = readFloat(),
+            transition = readFloat(),
+        )
+    } else {
+        null
+    }
+
+private fun RegistryFriendlyByteBuf.writeNullableFloatUpdate(value: AcousticFloatUpdate?) {
+    writeBoolean(value != null)
+    if (value != null) {
+        writeFloat(value.value)
+        writeFloat(value.transition)
+    }
+}
+
 @EventBusSubscriber(modid = "acoustic", bus = EventBusSubscriber.Bus.MOD)
 object ModEvents {
     @SubscribeEvent
@@ -115,6 +217,9 @@ object ModEvents {
         }
         r.playToClient(StopAcousticSoundPayload.ID, StopAcousticSoundPayload.CODEC) { payload, ctx ->
             ctx.enqueueWork { AcousticClientManager.handleStopSound(payload) }
+        }
+        r.playToClient(UpdateAcousticSoundPayload.ID, UpdateAcousticSoundPayload.CODEC) { payload, ctx ->
+            ctx.enqueueWork { AcousticClientManager.handleUpdateSound(payload) }
         }
     }
 }

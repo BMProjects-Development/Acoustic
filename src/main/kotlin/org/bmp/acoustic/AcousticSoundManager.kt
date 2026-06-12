@@ -5,21 +5,6 @@ import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.PacketDistributor
 import java.util.UUID
 
-private fun nonNegativeSeconds(seconds: Float): Float =
-    if (seconds.isFinite()) seconds.coerceAtLeast(0f) else 0f
-
-private fun endOffsetSeconds(seconds: Float): Float =
-    if (seconds.isFinite() && seconds >= 0f) seconds else -1f
-
-private fun unitVolume(volume: Float): Float =
-    if (volume.isFinite()) volume.coerceIn(0f, 1f) else 1f
-
-private fun playbackPitch(pitch: Float): Float =
-    if (pitch.isFinite()) pitch.coerceIn(0.5f, 2f) else 1f
-
-private fun soundPriority(priority: Int): Int =
-    priority.coerceAtLeast(0)
-
 /**
  * Серверный менеджер воспроизведения звуков.
  *
@@ -36,6 +21,13 @@ private fun soundPriority(priority: Int): Int =
  *
  * // позже:
  * Acoustic.soundManager.stop(id, players).fadeOut(2f).execute()
+ *
+ * // обновить активный экземпляр без смены ResourceLocation:
+ * Acoustic.soundManager
+ *     .update(id, players)
+ *     .volume(0.4f, transition = 1.5f)
+ *     .pitch(0.8f, transition = 0.25f)
+ *     .execute()
  * ```
  */
 class AcousticSoundManager {
@@ -50,6 +42,12 @@ class AcousticSoundManager {
 
     fun stop(instanceId: String, players: List<ServerPlayer>): StopBuilder =
         StopBuilder(instanceId, players)
+
+    fun update(instanceId: String, vararg players: ServerPlayer): UpdateBuilder =
+        UpdateBuilder(instanceId, players.toList())
+
+    fun update(instanceId: String, players: List<ServerPlayer>): UpdateBuilder =
+        UpdateBuilder(instanceId, players)
 }
 
 class SoundBuilder(
@@ -92,7 +90,7 @@ class SoundBuilder(
      * - `loop(1)` → один раз (то же что once())
      * - `loop(3)` → трижды
      */
-    fun loop(times: Int) = apply { loopCount = times.coerceAtLeast(0) }
+    fun loop(times: Int) = apply { loopCount = soundLoopCount(times) }
 
     /** Явно указать «один раз» (без зацикливания). */
     fun once() = apply { loopCount = 1 }
@@ -185,6 +183,108 @@ class StopBuilder(
 
     fun execute() {
         val payload = StopAcousticSoundPayload(instanceId, fadeOut)
+        for (player in players) {
+            PacketDistributor.sendToPlayer(player, payload)
+        }
+    }
+}
+
+class UpdateBuilder(
+    val instanceId: String,
+    val players: List<ServerPlayer>,
+) {
+    var loopCount: Int? = null
+        private set
+    var startOffset: Float? = null
+        private set
+    var endOffset: Float? = null
+        private set
+    var volume: AcousticFloatUpdate? = null
+        private set
+    var pitch: AcousticFloatUpdate? = null
+        private set
+    var fadeIn: Float? = null
+        private set
+    var fadeOut: Float? = null
+        private set
+    var exclusive: Boolean? = null
+        private set
+    var priority: Int? = null
+        private set
+    var priorityFadeOut: Float? = null
+        private set
+
+    /** Зациклить бесконечно (loopCount = 0). */
+    fun loop() = apply { loopCount = 0 }
+
+    /**
+     * Обновить число повторов.
+     * - `loop(0)` → бесконечно
+     * - `loop(1)` → один раз
+     * - `loop(N)` → ровно N раз с момента обновления
+     */
+    fun loop(times: Int) = apply { loopCount = soundLoopCount(times) }
+
+    /** Явно указать "один раз" (без зацикливания). */
+    fun once() = apply { loopCount = 1 }
+
+    /** Обновить начало воспроизведения в секундах. */
+    fun start(seconds: Float) = apply { startOffset = nonNegativeSeconds(seconds) }
+
+    /** Обновить конец воспроизведения; -1 = до конца файла. */
+    fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
+
+    /** Плавно изменить громкость до [v] за [transition] секунд. */
+    fun volume(v: Float, transition: Float = 0f) = apply {
+        volume = AcousticFloatUpdate(
+            value = unitVolume(v),
+            transition = nonNegativeSeconds(transition),
+        )
+    }
+
+    /** Плавно изменить pitch до [p] за [transition] секунд. */
+    fun pitch(p: Float, transition: Float = 0f) = apply {
+        pitch = AcousticFloatUpdate(
+            value = playbackPitch(p),
+            transition = nonNegativeSeconds(transition),
+        )
+    }
+
+    /** Обновить fade-in активного сегмента. */
+    fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
+
+    /** Обновить fade-out активного сегмента. */
+    fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
+
+    /** Обновить участие звука в музыкальном арбитраже. */
+    fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
+
+    /** Обновить приоритет музыкального арбитража. */
+    fun priority(value: Int) = apply { priority = soundPriority(value) }
+
+    /** Обновить длительность затухания вытесняемой vanilla music. */
+    fun priorityFadeOut(seconds: Float) = apply { priorityFadeOut = nonNegativeSeconds(seconds) }
+
+    fun execute() {
+        val start = startOffset
+        val end = endOffset
+        require(start == null || end == null || end !in 0f..start) {
+            "endOffset must be greater than startOffset or negative for EOF"
+        }
+
+        val payload = UpdateAcousticSoundPayload(
+            instanceId = instanceId,
+            loopCount = loopCount,
+            startOffset = startOffset,
+            endOffset = endOffset,
+            volume = volume,
+            pitch = pitch,
+            fadeIn = fadeIn,
+            fadeOut = fadeOut,
+            exclusive = exclusive,
+            priority = priority,
+            priorityFadeOut = priorityFadeOut,
+        )
         for (player in players) {
             PacketDistributor.sendToPlayer(player, payload)
         }

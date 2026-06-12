@@ -8,6 +8,7 @@ import org.bmp.acoustic.client.AcousticFadeState;
 import org.bmp.acoustic.client.AcousticMinecraftMusic;
 import org.bmp.acoustic.client.AcousticSoundContext;
 import org.bmp.acoustic.client.AcousticSoundInstance;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -24,6 +25,7 @@ import java.util.Map;
 @Mixin(SoundEngine.class)
 public abstract class MixinSoundEngine {
 
+    @Final
     @Shadow
     private Map<SoundInstance, ChannelAccess.ChannelHandle> instanceToChannel;
 
@@ -57,7 +59,16 @@ public abstract class MixinSoundEngine {
 
     @Inject(method = "tick", at = @At("HEAD"))
     private void acoustic$tickMusicFades(boolean paused, CallbackInfo ci) {
-        if (paused || acoustic$musicFades.isEmpty()) {
+        if (paused) {
+            return;
+        }
+
+        Float acousticFadeOut = AcousticClientManager.INSTANCE.minecraftMusicFadeOutSeconds();
+        if (acousticFadeOut != null) {
+            acoustic$fadeMinecraftMusic(acousticFadeOut);
+        }
+
+        if (acoustic$musicFades.isEmpty()) {
             return;
         }
 
@@ -110,7 +121,7 @@ public abstract class MixinSoundEngine {
             if (AcousticMinecraftMusic.isMinecraftMusic(instance)) {
                 if (durationTicks <= 0) {
                     stop(instance);
-                } else {
+                } else if (!acoustic$musicFades.containsKey(instance)) {
                     acoustic$musicFades.put(instance, new AcousticFadeState(tickCount, durationTicks));
                 }
             }

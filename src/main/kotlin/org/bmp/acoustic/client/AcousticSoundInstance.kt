@@ -1,5 +1,6 @@
 package org.bmp.acoustic.client
 
+import com.mojang.logging.LogUtils
 import net.minecraft.client.resources.sounds.Sound
 import net.minecraft.client.resources.sounds.SoundInstance
 import net.minecraft.client.sounds.SoundManager
@@ -8,7 +9,15 @@ import net.minecraft.resources.ResourceLocation
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.sounds.SoundSource
 import net.minecraft.util.valueproviders.ConstantFloat
+import org.bmp.acoustic.AcousticPlaybackSettings
 import org.bmp.acoustic.PlayAcousticSoundPayload
+import org.bmp.acoustic.UpdateAcousticSoundPayload
+import org.bmp.acoustic.nonNegativeSeconds
+import org.bmp.acoustic.playbackPitch
+import org.bmp.acoustic.soundPriority
+import org.bmp.acoustic.unitVolume
+
+private val LOGGER = LogUtils.getLogger()
 
 class AcousticSoundInstance(
     private val payload: PlayAcousticSoundPayload,
@@ -22,20 +31,36 @@ class AcousticSoundInstance(
         payload.location.namespace,
         "sounds/${payload.location.path}.ogg",
     )
-    val startOffset get() = payload.startOffset
-    val endOffset get() = payload.endOffset
-    val loopCount get() = payload.loopCount
-    val fadeInSeconds get() = payload.fadeIn
-    val fadeOutSeconds get() = payload.fadeOut
-    val exclusive get() = payload.exclusive
-    val priority get() = payload.priority.coerceAtLeast(0)
-    val priorityFadeOutSeconds get() = payload.priorityFadeOut
-    val blocksMinecraftMusic get() = payload.exclusive || priority > 0
+    val startOffset get() = playbackSettings.startOffset
+    val endOffset get() = playbackSettings.endOffset
+    val loopCount get() = playbackSettings.loopCount
+    val fadeInSeconds get() = playbackSettings.fadeIn
+    val fadeOutSeconds get() = playbackSettings.fadeOut
+    val blocksMinecraftMusic get() = exclusive || priority > 0
 
-    private val targetVolume = payload.volume
+    @Volatile
+    var exclusive: Boolean = payload.exclusive
+        private set
+
+    @Volatile
+    var priority: Int = soundPriority(payload.priority)
+        private set
+
+    @Volatile
+    var priorityFadeOutSeconds: Float = nonNegativeSeconds(payload.priorityFadeOut)
+        private set
+
+    @Volatile
+    private var playbackSettings = AcousticPlaybackSettings.from(payload)
+
+    @Volatile
+    private var stream: OpenALAcousticStream? = null
+
+    private val volumeTransition = AcousticParameterTransition(unitVolume(payload.volume))
+    private val pitchTransition = AcousticParameterTransition(playbackPitch(payload.pitch))
     private var stopFadeElapsedTicks = 0
     private var stopFadeTicks = 0
-    private var stopFadeStartVolume = targetVolume
+    private var stopFadeStartVolume = volumeTransition.current
 
     @Volatile
     private var streamFailed = false
@@ -55,13 +80,40 @@ class AcousticSoundInstance(
 
     init {
         this.looping = false
-        this.volume = payload.volume
-        this.pitch = payload.pitch
+        this.volume = volumeTransition.current
+        this.pitch = pitchTransition.current
         this.delay = 0
         this.relative = true
         this.attenuation = SoundInstance.Attenuation.NONE
 
         initSoundField(dummySound)
+    }
+
+    fun attachStream(stream: OpenALAcousticStream) {
+        this.stream = stream
+        stream.updatePlaybackSettings(playbackSettings)
+    }
+
+    fun applyUpdate(update: UpdateAcousticSoundPayload) {
+        applyPlaybackUpdate(update)
+
+        update.exclusive?.let { exclusive = it }
+        update.priority?.let { priority = soundPriority(it) }
+        update.priorityFadeOut?.let {
+            priorityFadeOutSeconds = nonNegativeSeconds(it)
+        }
+        update.volume?.let {
+            volumeTransition.update(
+                target = unitVolume(it.value),
+                transitionSeconds = nonNegativeSeconds(it.transition),
+            )
+        }
+        update.pitch?.let {
+            pitchTransition.update(
+                target = playbackPitch(it.value),
+                transitionSeconds = nonNegativeSeconds(it.transition),
+            )
+        }
     }
 
     fun beginFadeOut(seconds: Float) {
@@ -95,14 +147,15 @@ class AcousticSoundInstance(
         if (stopFadeTicks > 0) {
             stopFadeElapsedTicks++
             val progress = stopFadeElapsedTicks.toFloat() / stopFadeTicks
-            volume = (stopFadeStartVolume * (1f - progress)).coerceIn(0f, targetVolume)
+            volume = (stopFadeStartVolume * (1f - progress)).coerceAtLeast(0f)
             if (stopFadeElapsedTicks >= stopFadeTicks) {
                 stopSound()
                 finishOnce()
             }
         } else {
-            volume = targetVolume
+            volume = volumeTransition.tick()
         }
+        pitch = pitchTransition.tick()
     }
 
     override fun resolve(manager: SoundManager): WeighedSoundEvents {
@@ -119,5 +172,28 @@ class AcousticSoundInstance(
             finished = true
             AcousticClientManager.onSoundFinished(payload.instanceId)
         }
+    }
+
+    private fun applyPlaybackUpdate(update: UpdateAcousticSoundPayload) {
+        if (!update.hasPlaybackSettingsUpdate()) return
+
+        val next = playbackSettings.updated(
+            loopCount = update.loopCount,
+            startOffset = update.startOffset,
+            endOffset = update.endOffset,
+            fadeIn = update.fadeIn,
+            fadeOut = update.fadeOut,
+        )
+
+        if (next == null) {
+            LOGGER.warn(
+                "Ignoring invalid acoustic playback update for {}: end offset must be greater than start offset or negative",
+                payload.instanceId,
+            )
+            return
+        }
+
+        playbackSettings = next
+        stream?.updatePlaybackSettings(next)
     }
 }

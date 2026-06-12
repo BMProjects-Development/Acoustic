@@ -6,6 +6,7 @@ import net.minecraft.client.sounds.AudioStream
 import net.minecraft.resources.ResourceLocation
 import org.bmp.acoustic.PlayAcousticSoundPayload
 import org.bmp.acoustic.StopAcousticSoundPayload
+import org.bmp.acoustic.UpdateAcousticSoundPayload
 import java.util.concurrent.ConcurrentHashMap
 
 object AcousticClientManager {
@@ -39,6 +40,10 @@ object AcousticClientManager {
         }
     }
 
+    fun handleUpdateSound(payload: UpdateAcousticSoundPayload) {
+        activeSounds[payload.instanceId]?.applyUpdate(payload)
+    }
+
     fun onSoundFinished(instanceId: String) {
         activeSounds.remove(instanceId)
     }
@@ -58,7 +63,9 @@ object AcousticClientManager {
 
     fun createOpenALStream(location: ResourceLocation, instance: AcousticSoundInstance): AudioStream {
         val resource = Minecraft.getInstance().resourceManager.getResourceOrThrow(location)
-        return OpenALAcousticStream(resource.open(), instance)
+        val stream = OpenALAcousticStream(resource.open(), instance)
+        instance.attachStream(stream)
+        return stream
     }
 
     fun getActiveCount(): Int = activeSounds.size
@@ -66,6 +73,11 @@ object AcousticClientManager {
 
     fun shouldBlockMinecraftMusic(): Boolean =
         AcousticMusicArbitration.shouldBlockMinecraftMusic(activeMusicStates())
+
+    fun minecraftMusicFadeOutSeconds(): Float? =
+        activeSounds.values
+            .filter { it.blocksMinecraftMusic }
+            .minOfOrNull { it.priorityFadeOutSeconds }
 
     private fun activeMusicStates(): List<AcousticMusicState> =
         activeSounds.map { (instanceId, instance) ->
