@@ -10,14 +10,14 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 import org.bmp.acoustic.client.AcousticClientManager
 
 /**
- * @param instanceId  уникальный ID для остановки конкретного экземпляра
- * @param loopCount   0 = бесконечно, 1 = один раз, N = N раз
- * @param endOffset   -1f = до конца файла
- * @param fadeIn      секунд нарастания громкости (0 = мгновенно)
- * @param fadeOut     секунд затухания перед концом (0 = мгновенно)
- * @param exclusive   если true, звук блокирует запуск других Acoustic-звуков до завершения
- * @param priority    приоритет музыкального арбитража; vanilla music имеет приоритет 0
- * @param priorityFadeOut секунд затухания вытесняемой музыки
+ * @param instanceId unique ID used to stop this specific playback instance
+ * @param loopCount 0 = infinite, 1 = once, N = exactly N times
+ * @param endOffset -1f = play until the end of the file
+ * @param fadeIn volume fade-in duration in seconds (0 = immediate)
+ * @param fadeOut fade-out duration before the segment ends (0 = immediate)
+ * @param exclusive when true, this sound blocks other Acoustic managed sounds until it ends
+ * @param priority music arbitration priority; vanilla music has priority 0
+ * @param priorityFadeOut fade-out duration in seconds for displaced music
  */
 data class PlayAcousticSoundPayload(
     val instanceId: String,
@@ -76,7 +76,7 @@ data class PlayAcousticSoundPayload(
 }
 
 /**
- * @param fadeOut секунд плавного затухания; 0 = мгновенная остановка
+ * @param fadeOut fade-out duration in seconds; 0 = stop immediately
  */
 data class StopAcousticSoundPayload(
     val instanceId: String,

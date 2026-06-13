@@ -10,9 +10,9 @@ import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmSynthetic
 
 /**
- * Серверный менеджер воспроизведения звуков.
+ * Server-side sound playback manager.
  *
- * Пример использования:
+ * Usage example:
  * ```kotlin
  * val id = Acoustic.soundManager
  *     .play(rl("mymod:ambient/cave"), players)
@@ -23,10 +23,10 @@ import kotlin.jvm.JvmSynthetic
  *     .condition { player -> player.isUnderWater }
  *     .execute()
  *
- * // позже:
+ * // later:
  * Acoustic.soundManager.stop(id, players).fadeOut(2f).execute()
  *
- * // обновить активный экземпляр без смены ResourceLocation:
+ * // update an active instance without changing its ResourceLocation:
  * Acoustic.soundManager
  *     .update(id, players)
  *     .volume(0.4f, transition = 1.5f)
@@ -58,7 +58,7 @@ class SoundBuilder(
     val sound: ResourceLocation,
     val players: List<ServerPlayer>,
 ) {
-    /** 0 = бесконечно, 1 = один раз (по умолчанию), N = ровно N раз. */
+    /** 0 = infinite, 1 = once (default), N = exactly N times. */
     var loopCount: Int = 1
         private set
 
@@ -85,55 +85,55 @@ class SoundBuilder(
 
     private var condition: ((ServerPlayer) -> Boolean)? = null
 
-    /** Зациклить бесконечно (loopCount = 0). */
+    /** Loop forever (loopCount = 0). */
     fun loop() = apply { loopCount = 0 }
 
     /**
-     * Зациклить ровно [times] раз.
-     * - `loop(0)` → бесконечно
-     * - `loop(1)` → один раз (то же что once())
-     * - `loop(3)` → трижды
+     * Loop exactly [times] times.
+     * - `loop(0)` -> infinite
+     * - `loop(1)` -> once (same as once())
+     * - `loop(3)` -> three times
      */
     fun loop(times: Int) = apply { loopCount = soundLoopCount(times) }
 
-    /** Явно указать «один раз» (без зацикливания). */
+    /** Explicitly play once without looping. */
     fun once() = apply { loopCount = 1 }
 
-    /** Начало воспроизведения в секундах. */
+    /** Playback start offset in seconds. */
     fun start(seconds: Float) = apply { startOffset = nonNegativeSeconds(seconds) }
 
-    /** Конец воспроизведения; -1 = до конца файла. */
+    /** Playback end offset in seconds; -1 = end of file. */
     fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
 
     fun volume(v: Float) = apply { volume = unitVolume(v) }
     fun pitch(p: Float) = apply { pitch = playbackPitch(p) }
 
-    /** Плавное нарастание громкости: 0 → target за [seconds] секунд. */
+    /** Fade volume from 0 to the target value over [seconds] seconds. */
     fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
 
-    /** Плавное затухание перед концом трека/цикла за [seconds] секунд. */
+    /** Fade out before the track or loop segment ends over [seconds] seconds. */
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
 
     /**
-     * Если включено, звук участвует в музыкальном арбитраже и блокирует
-     * vanilla music до завершения или остановки.
+     * When enabled, the sound participates in music arbitration and blocks
+     * vanilla music until it ends or is stopped.
      */
     @JvmOverloads
     fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
 
-    /** Приоритет музыкального арбитража. Vanilla music имеет приоритет 0. */
+    /** Music arbitration priority. Vanilla music has priority 0. */
     fun priority(value: Int) = apply { priority = soundPriority(value) }
 
-    /** За сколько секунд затухает музыка, вытесненная этим звуком по приоритету. */
+    /** Fade-out duration for music displaced by this sound's priority. */
     fun priorityFadeOut(seconds: Float) = apply { priorityFadeOut = nonNegativeSeconds(seconds) }
 
-    /** Задать пользовательский ID для последующей остановки звука. */
+    /** Set a custom ID for stopping this sound later. */
     fun withId(id: String) = apply { instanceId = id }
 
     /**
-     * DSL-условие: звук воспроизводится только для игроков, удовлетворяющих [predicate].
+     * DSL predicate: the sound plays only for players accepted by [predicate].
      *
-     * Вычисляется **на сервере** в момент вызова [execute].
+     * Evaluated **on the server** when [execute] is called.
      *
      * ```kotlin
      * .condition { player ->
@@ -150,9 +150,9 @@ class SoundBuilder(
     }
 
     /**
-     * Отправить пакет воспроизведения целевым игрокам.
+     * Send the playback packet to target players.
      *
-     * @return [instanceId] — используй его для последующего [AcousticSoundManager.stop].
+     * @return [instanceId], which can be used later with [AcousticSoundManager.stop].
      */
     fun execute(): String {
         require(endOffset !in 0f..startOffset) {
@@ -225,27 +225,27 @@ class UpdateBuilder(
     var priorityFadeOut: Float? = null
         private set
 
-    /** Зациклить бесконечно (loopCount = 0). */
+    /** Loop forever (loopCount = 0). */
     fun loop() = apply { loopCount = 0 }
 
     /**
-     * Обновить число повторов.
-     * - `loop(0)` → бесконечно
-     * - `loop(1)` → один раз
-     * - `loop(N)` → ровно N раз с момента обновления
+     * Update the repeat count.
+     * - `loop(0)` -> infinite
+     * - `loop(1)` -> once
+     * - `loop(N)` -> exactly N times from the update point
      */
     fun loop(times: Int) = apply { loopCount = soundLoopCount(times) }
 
-    /** Явно указать "один раз" (без зацикливания). */
+    /** Explicitly play once without looping. */
     fun once() = apply { loopCount = 1 }
 
-    /** Обновить начало воспроизведения в секундах. */
+    /** Update the playback start offset in seconds. */
     fun start(seconds: Float) = apply { startOffset = nonNegativeSeconds(seconds) }
 
-    /** Обновить конец воспроизведения; -1 = до конца файла. */
+    /** Update the playback end offset in seconds; -1 = end of file. */
     fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
 
-    /** Плавно изменить громкость до [v] за [transition] секунд. */
+    /** Transition volume to [v] over [transition] seconds. */
     @JvmOverloads
     fun volume(v: Float, transition: Float = 0f) = apply {
         volume = AcousticFloatUpdate(
@@ -254,7 +254,7 @@ class UpdateBuilder(
         )
     }
 
-    /** Плавно изменить pitch до [p] за [transition] секунд. */
+    /** Transition pitch to [p] over [transition] seconds. */
     @JvmOverloads
     fun pitch(p: Float, transition: Float = 0f) = apply {
         pitch = AcousticFloatUpdate(
@@ -263,20 +263,20 @@ class UpdateBuilder(
         )
     }
 
-    /** Обновить fade-in активного сегмента. */
+    /** Update fade-in for the active segment. */
     fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
 
-    /** Обновить fade-out активного сегмента. */
+    /** Update fade-out for the active segment. */
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
 
-    /** Обновить участие звука в музыкальном арбитраже. */
+    /** Update whether the sound participates in music arbitration. */
     @JvmOverloads
     fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
 
-    /** Обновить приоритет музыкального арбитража. */
+    /** Update the music arbitration priority. */
     fun priority(value: Int) = apply { priority = soundPriority(value) }
 
-    /** Обновить длительность затухания вытесняемой vanilla music. */
+    /** Update the fade-out duration for displaced vanilla music. */
     fun priorityFadeOut(seconds: Float) = apply { priorityFadeOut = nonNegativeSeconds(seconds) }
 
     fun execute() {
