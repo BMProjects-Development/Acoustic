@@ -7,6 +7,8 @@ class AcousticPlaybackTimeline(
     endSeconds: Float,
     fadeInSeconds: Float,
     fadeOutSeconds: Float,
+    private val repeatFadeInOnLoop: Boolean = true,
+    private val repeatFadeOutOnLoop: Boolean = true,
 ) {
     val sampleRate: Int = sampleRate.coerceAtLeast(1)
     val totalSamples: Int = totalSamples.coerceAtLeast(0)
@@ -16,15 +18,15 @@ class AcousticPlaybackTimeline(
     val fadeInSamples: Int = secondsToSample(fadeInSeconds).coerceAtLeast(0)
     val fadeOutSamples: Int = secondsToSample(fadeOutSeconds).coerceAtLeast(0)
 
-    fun volumeFactor(sample: Int): Float {
+    fun volumeFactor(sample: Int, segmentIndex: Int = 0, isFinalSegment: Boolean = true): Float {
         val relativeSample = sample - segmentStartSample
         if (relativeSample !in 0 until segmentLengthSamples) return 0f
 
         var factor = 1f
-        if (fadeInSamples > 0 && relativeSample < fadeInSamples) {
+        if (shouldApplyFadeIn(segmentIndex) && fadeInSamples > 0 && relativeSample < fadeInSamples) {
             factor = minOf(factor, relativeSample.toFloat() / fadeInSamples)
         }
-        if (fadeOutSamples > 0) {
+        if (shouldApplyFadeOut(isFinalSegment) && fadeOutSamples > 0) {
             val remaining = (segmentLengthSamples - relativeSample - 1).coerceAtLeast(0)
             if (remaining < fadeOutSamples) {
                 factor = minOf(factor, remaining.toFloat() / fadeOutSamples)
@@ -42,6 +44,12 @@ class AcousticPlaybackTimeline(
     private fun resolveEndSample(seconds: Float): Int =
         if (seconds.isFinite() && seconds > 0f) secondsToSample(seconds) else totalSamples
 
+    private fun shouldApplyFadeIn(segmentIndex: Int): Boolean =
+        repeatFadeInOnLoop || segmentIndex <= 0
+
+    private fun shouldApplyFadeOut(isFinalSegment: Boolean): Boolean =
+        repeatFadeOutOnLoop || isFinalSegment
+
     private fun secondsToSample(seconds: Float): Int {
         if (!seconds.isFinite() || seconds <= 0f) return 0
         return (seconds.toDouble() * sampleRate)
@@ -54,11 +62,19 @@ class AcousticLoopState(loopCount: Int) {
     private val loopCount = loopCount.coerceAtLeast(0)
     var completedRestarts: Int = 0
         private set
+    var segmentIndex: Int = 0
+        private set
+    val isFinalSegment: Boolean
+        get() = loopCount > 0 && segmentIndex >= loopCount - 1
 
     fun shouldRestart(): Boolean {
-        if (loopCount == 0) return true
-        if (completedRestarts >= loopCount - 1) return false
-        completedRestarts++
+        if (loopCount > 0 && completedRestarts >= loopCount - 1) return false
+        incrementRestartCounters()
         return true
+    }
+
+    private fun incrementRestartCounters() {
+        if (completedRestarts < Int.MAX_VALUE) completedRestarts++
+        if (segmentIndex < Int.MAX_VALUE) segmentIndex++
     }
 }

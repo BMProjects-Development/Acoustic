@@ -36,6 +36,8 @@ class AcousticSoundInstance(
     val loopCount get() = playbackSettings.loopCount
     val fadeInSeconds get() = playbackSettings.fadeIn
     val fadeOutSeconds get() = playbackSettings.fadeOut
+    val repeatFadeInOnLoop get() = playbackSettings.repeatFadeInOnLoop
+    val repeatFadeOutOnLoop get() = playbackSettings.repeatFadeOutOnLoop
     val blocksMinecraftMusic get() = exclusive || priority > 0
 
     @Volatile
@@ -183,6 +185,8 @@ class AcousticSoundInstance(
             endOffset = update.endOffset,
             fadeIn = update.fadeIn,
             fadeOut = update.fadeOut,
+            repeatFadeInOnLoop = update.repeatFadeInOnLoop,
+            repeatFadeOutOnLoop = update.repeatFadeOutOnLoop,
         )
 
         if (next == null) {

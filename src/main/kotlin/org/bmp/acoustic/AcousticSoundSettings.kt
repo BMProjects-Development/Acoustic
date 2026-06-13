@@ -29,6 +29,8 @@ data class AcousticPlaybackSettings(
     val endOffset: Float,
     val fadeIn: Float,
     val fadeOut: Float,
+    val repeatFadeInOnLoop: Boolean = true,
+    val repeatFadeOutOnLoop: Boolean = true,
 ) {
     fun updated(
         loopCount: Int? = null,
@@ -36,6 +38,8 @@ data class AcousticPlaybackSettings(
         endOffset: Float? = null,
         fadeIn: Float? = null,
         fadeOut: Float? = null,
+        repeatFadeInOnLoop: Boolean? = null,
+        repeatFadeOutOnLoop: Boolean? = null,
     ): AcousticPlaybackSettings? {
         val next = copy(
             loopCount = loopCount?.let(::soundLoopCount) ?: this.loopCount,
@@ -43,6 +47,8 @@ data class AcousticPlaybackSettings(
             endOffset = endOffset?.let(::endOffsetSeconds) ?: this.endOffset,
             fadeIn = fadeIn?.let(::nonNegativeSeconds) ?: this.fadeIn,
             fadeOut = fadeOut?.let(::nonNegativeSeconds) ?: this.fadeOut,
+            repeatFadeInOnLoop = repeatFadeInOnLoop ?: this.repeatFadeInOnLoop,
+            repeatFadeOutOnLoop = repeatFadeOutOnLoop ?: this.repeatFadeOutOnLoop,
         )
         return next.takeIf { it.hasValidRange() }
     }
@@ -57,6 +63,8 @@ data class AcousticPlaybackSettings(
             endOffset = endOffsetSeconds(payload.endOffset),
             fadeIn = nonNegativeSeconds(payload.fadeIn),
             fadeOut = nonNegativeSeconds(payload.fadeOut),
+            repeatFadeInOnLoop = payload.repeatFadeInOnLoop,
+            repeatFadeOutOnLoop = payload.repeatFadeOutOnLoop,
         )
     }
 }

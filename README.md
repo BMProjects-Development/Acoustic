@@ -104,6 +104,9 @@ AcousticApi.stop(instanceId, player)
 - `start(seconds)` starts inside the file.
 - `end(seconds)` stops at a file offset; negative values mean end of file.
 - `fadeIn(seconds)` and `fadeOut(seconds)` apply to the active segment.
+- `fadeIn(seconds, repeatOnLoop = false)` applies fade-in only to the first
+  loop cycle; `fadeOut(seconds, repeatOnLoop = false)` applies fade-out only to
+  the final loop cycle.
 - `exclusive()` lets a sound participate in music arbitration and block vanilla
   music until it ends or is stopped.
 - `priority(value)` lets higher-priority Acoustic tracks fade out lower-priority

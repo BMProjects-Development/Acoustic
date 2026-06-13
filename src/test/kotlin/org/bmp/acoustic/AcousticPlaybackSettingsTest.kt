@@ -29,6 +29,27 @@ class AcousticPlaybackSettingsTest {
     }
 
     @Test
+    fun `merges fade loop mode updates`() {
+        val settings = AcousticPlaybackSettings(
+            loopCount = 1,
+            startOffset = 0f,
+            endOffset = -1f,
+            fadeIn = 1f,
+            fadeOut = 0f,
+        )
+
+        val updated = settings.updated(
+            repeatFadeInOnLoop = false,
+            repeatFadeOutOnLoop = false,
+        )
+
+        requireNotNull(updated)
+        assertEquals(1f, updated.fadeIn)
+        assertEquals(false, updated.repeatFadeInOnLoop)
+        assertEquals(false, updated.repeatFadeOutOnLoop)
+    }
+
+    @Test
     fun `rejects invalid merged playback range`() {
         val settings = AcousticPlaybackSettings(
             loopCount = 1,

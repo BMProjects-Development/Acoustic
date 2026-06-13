@@ -105,6 +105,9 @@ AcousticApi.stop(instanceId, player)
 - `end(seconds)` завершает воспроизведение на смещении файла; отрицательное
   значение означает конец файла.
 - `fadeIn(seconds)` и `fadeOut(seconds)` применяются к активному сегменту.
+- `fadeIn(seconds, repeatOnLoop = false)` применяет fade-in только на первом
+  цикле loop; `fadeOut(seconds, repeatOnLoop = false)` применяет fade-out
+  только на последнем цикле.
 - `exclusive()` включает участие в музыкальном арбитраже и блокирует vanilla
   music до завершения или остановки звука.
 - `priority(value)` позволяет Acoustic-трекам с большим приоритетом вытеснять

@@ -61,6 +61,8 @@ class OpenALAcousticStream(
                 endSeconds = instance.endOffset,
                 fadeInSeconds = instance.fadeInSeconds,
                 fadeOutSeconds = instance.fadeOutSeconds,
+                repeatFadeInOnLoop = instance.repeatFadeInOnLoop,
+                repeatFadeOutOnLoop = instance.repeatFadeOutOnLoop,
             )
             loopState = AcousticLoopState(instance.loopCount)
 
@@ -88,6 +90,8 @@ class OpenALAcousticStream(
                 endSeconds = settings.endOffset,
                 fadeInSeconds = settings.fadeIn,
                 fadeOutSeconds = settings.fadeOut,
+                repeatFadeInOnLoop = settings.repeatFadeInOnLoop,
+                repeatFadeOutOnLoop = settings.repeatFadeOutOnLoop,
             )
 
             timeline = nextTimeline
@@ -179,8 +183,15 @@ class OpenALAcousticStream(
         firstSample: Int,
         samplesRead: Int,
     ) {
+        val loop = loopState
+        val segmentIndex = loop?.segmentIndex ?: 0
+        val isFinalSegment = loop?.isFinalSegment ?: true
         for (sampleIndex in 0 until samplesRead) {
-            val factor = playbackTimeline.volumeFactor(firstSample + sampleIndex)
+            val factor = playbackTimeline.volumeFactor(
+                sample = firstSample + sampleIndex,
+                segmentIndex = segmentIndex,
+                isFinalSegment = isFinalSegment,
+            )
             if (factor >= 0.9999f) continue
 
             val frameOffset = sampleIndex * channels

@@ -74,6 +74,10 @@ class SoundBuilder(
         private set
     var fadeOut: Float = 0f
         private set
+    var fadeInRepeatsOnLoop: Boolean = true
+        private set
+    var fadeOutRepeatsOnLoop: Boolean = true
+        private set
     var exclusive: Boolean = false
         private set
     var priority: Int = 0
@@ -111,8 +115,28 @@ class SoundBuilder(
     /** Fade volume from 0 to the target value over [seconds] seconds. */
     fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
 
+    /**
+     * Fade volume from 0 to the target value over [seconds] seconds.
+     *
+     * Set [repeatOnLoop] to false to apply fade-in only to the first loop cycle.
+     */
+    fun fadeIn(seconds: Float, repeatOnLoop: Boolean) = apply {
+        fadeIn = nonNegativeSeconds(seconds)
+        fadeInRepeatsOnLoop = repeatOnLoop
+    }
+
     /** Fade out before the track or loop segment ends over [seconds] seconds. */
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
+
+    /**
+     * Fade out before the track or loop segment ends over [seconds] seconds.
+     *
+     * Set [repeatOnLoop] to false to apply fade-out only to the final loop cycle.
+     */
+    fun fadeOut(seconds: Float, repeatOnLoop: Boolean) = apply {
+        fadeOut = nonNegativeSeconds(seconds)
+        fadeOutRepeatsOnLoop = repeatOnLoop
+    }
 
     /**
      * When enabled, the sound participates in music arbitration and blocks
@@ -175,6 +199,8 @@ class SoundBuilder(
             exclusive = exclusive,
             priority = priority,
             priorityFadeOut = priorityFadeOut,
+            repeatFadeInOnLoop = fadeInRepeatsOnLoop,
+            repeatFadeOutOnLoop = fadeOutRepeatsOnLoop,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)
@@ -217,6 +243,10 @@ class UpdateBuilder(
     var fadeIn: Float? = null
         private set
     var fadeOut: Float? = null
+        private set
+    var fadeInRepeatsOnLoop: Boolean? = null
+        private set
+    var fadeOutRepeatsOnLoop: Boolean? = null
         private set
     var exclusive: Boolean? = null
         private set
@@ -266,8 +296,30 @@ class UpdateBuilder(
     /** Update fade-in for the active segment. */
     fun fadeIn(seconds: Float) = apply { fadeIn = nonNegativeSeconds(seconds) }
 
+    /**
+     * Update fade-in for the active segment.
+     *
+     * Set [repeatOnLoop] to false to apply fade-in only to the first loop cycle
+     * after this update.
+     */
+    fun fadeIn(seconds: Float, repeatOnLoop: Boolean) = apply {
+        fadeIn = nonNegativeSeconds(seconds)
+        fadeInRepeatsOnLoop = repeatOnLoop
+    }
+
     /** Update fade-out for the active segment. */
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
+
+    /**
+     * Update fade-out for the active segment.
+     *
+     * Set [repeatOnLoop] to false to apply fade-out only to the final loop cycle
+     * after this update.
+     */
+    fun fadeOut(seconds: Float, repeatOnLoop: Boolean) = apply {
+        fadeOut = nonNegativeSeconds(seconds)
+        fadeOutRepeatsOnLoop = repeatOnLoop
+    }
 
     /** Update whether the sound participates in music arbitration. */
     @JvmOverloads
@@ -298,6 +350,8 @@ class UpdateBuilder(
             exclusive = exclusive,
             priority = priority,
             priorityFadeOut = priorityFadeOut,
+            repeatFadeInOnLoop = fadeInRepeatsOnLoop,
+            repeatFadeOutOnLoop = fadeOutRepeatsOnLoop,
         )
         for (player in players) {
             PacketDistributor.sendToPlayer(player, payload)

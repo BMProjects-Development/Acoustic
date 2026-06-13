@@ -15,6 +15,8 @@ import org.bmp.acoustic.client.AcousticClientManager
  * @param endOffset -1f = play until the end of the file
  * @param fadeIn volume fade-in duration in seconds (0 = immediate)
  * @param fadeOut fade-out duration before the segment ends (0 = immediate)
+ * @param repeatFadeInOnLoop when true, fade-in is applied to every looped segment
+ * @param repeatFadeOutOnLoop when true, fade-out is applied to every looped segment
  * @param exclusive when true, this sound blocks other Acoustic managed sounds until it ends
  * @param priority music arbitration priority; vanilla music has priority 0
  * @param priorityFadeOut fade-out duration in seconds for displaced music
@@ -32,6 +34,8 @@ data class PlayAcousticSoundPayload(
     val exclusive: Boolean,
     val priority: Int,
     val priorityFadeOut: Float,
+    val repeatFadeInOnLoop: Boolean = true,
+    val repeatFadeOutOnLoop: Boolean = true,
 ) : CustomPacketPayload {
 
     companion object {
@@ -53,6 +57,8 @@ data class PlayAcousticSoundPayload(
                     exclusive = buf.readBoolean(),
                     priority = buf.readInt(),
                     priorityFadeOut = buf.readFloat(),
+                    repeatFadeInOnLoop = buf.readBoolean(),
+                    repeatFadeOutOnLoop = buf.readBoolean(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: PlayAcousticSoundPayload) {
@@ -68,6 +74,8 @@ data class PlayAcousticSoundPayload(
                     buf.writeBoolean(v.exclusive)
                     buf.writeInt(v.priority)
                     buf.writeFloat(v.priorityFadeOut)
+                    buf.writeBoolean(v.repeatFadeInOnLoop)
+                    buf.writeBoolean(v.repeatFadeOutOnLoop)
                 }
             }
     }
@@ -116,6 +124,8 @@ data class UpdateAcousticSoundPayload(
     val exclusive: Boolean?,
     val priority: Int?,
     val priorityFadeOut: Float?,
+    val repeatFadeInOnLoop: Boolean? = null,
+    val repeatFadeOutOnLoop: Boolean? = null,
 ) : CustomPacketPayload {
 
     fun hasPlaybackSettingsUpdate(): Boolean =
@@ -123,7 +133,9 @@ data class UpdateAcousticSoundPayload(
             startOffset != null ||
             endOffset != null ||
             fadeIn != null ||
-            fadeOut != null
+            fadeOut != null ||
+            repeatFadeInOnLoop != null ||
+            repeatFadeOutOnLoop != null
 
     companion object {
         val ID = CustomPacketPayload.Type<UpdateAcousticSoundPayload>(
@@ -143,6 +155,8 @@ data class UpdateAcousticSoundPayload(
                     exclusive = buf.readNullableBoolean(),
                     priority = buf.readNullableInt(),
                     priorityFadeOut = buf.readNullableFloat(),
+                    repeatFadeInOnLoop = buf.readNullableBoolean(),
+                    repeatFadeOutOnLoop = buf.readNullableBoolean(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: UpdateAcousticSoundPayload) {
@@ -157,6 +171,8 @@ data class UpdateAcousticSoundPayload(
                     buf.writeNullableBoolean(v.exclusive)
                     buf.writeNullableInt(v.priority)
                     buf.writeNullableFloat(v.priorityFadeOut)
+                    buf.writeNullableBoolean(v.repeatFadeInOnLoop)
+                    buf.writeNullableBoolean(v.repeatFadeOutOnLoop)
                 }
             }
     }

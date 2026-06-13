@@ -38,7 +38,57 @@ class AcousticPlaybackTimelineTest {
         assertEquals(0f, timeline.volumeFactor(5_000))
         assertEquals(0.25f, timeline.volumeFactor(7_500), absoluteTolerance = 0.001f)
         assertEquals(0f, timeline.volumeFactor(9_999))
+        assertEquals(0f, timeline.volumeFactor(5_000, segmentIndex = 1))
         assertEquals(0f, timeline.volumeFactor(10_000))
+    }
+
+    @Test
+    fun `can keep fade in on first loop segment only`() {
+        val timeline = AcousticPlaybackTimeline(
+            sampleRate = 1_000,
+            totalSamples = 10_000,
+            startSeconds = 0f,
+            endSeconds = 10f,
+            fadeInSeconds = 2f,
+            fadeOutSeconds = 0f,
+            repeatFadeInOnLoop = false,
+        )
+
+        assertEquals(0f, timeline.volumeFactor(0, segmentIndex = 0))
+        assertEquals(0.5f, timeline.volumeFactor(1_000, segmentIndex = 0), absoluteTolerance = 0.001f)
+        assertEquals(1f, timeline.volumeFactor(0, segmentIndex = 1))
+        assertEquals(1f, timeline.volumeFactor(1_000, segmentIndex = 1))
+    }
+
+    @Test
+    fun `can keep fade out on final loop segment only`() {
+        val timeline = AcousticPlaybackTimeline(
+            sampleRate = 1_000,
+            totalSamples = 10_000,
+            startSeconds = 0f,
+            endSeconds = 10f,
+            fadeInSeconds = 0f,
+            fadeOutSeconds = 2f,
+            repeatFadeOutOnLoop = false,
+        )
+
+        assertEquals(1f, timeline.volumeFactor(9_999, segmentIndex = 0, isFinalSegment = false))
+        assertEquals(0f, timeline.volumeFactor(9_999, segmentIndex = 2, isFinalSegment = true))
+    }
+
+    @Test
+    fun `does not fade out infinite loops when fade out does not repeat`() {
+        val timeline = AcousticPlaybackTimeline(
+            sampleRate = 1_000,
+            totalSamples = 10_000,
+            startSeconds = 0f,
+            endSeconds = 10f,
+            fadeInSeconds = 0f,
+            fadeOutSeconds = 2f,
+            repeatFadeOutOnLoop = false,
+        )
+
+        assertEquals(1f, timeline.volumeFactor(9_999, segmentIndex = 10, isFinalSegment = false))
     }
 
     @Test
@@ -47,10 +97,15 @@ class AcousticPlaybackTimelineTest {
 
         assertTrue(loop.shouldRestart())
         assertEquals(1, loop.completedRestarts)
+        assertEquals(1, loop.segmentIndex)
+        assertFalse(loop.isFinalSegment)
         assertTrue(loop.shouldRestart())
         assertEquals(2, loop.completedRestarts)
+        assertEquals(2, loop.segmentIndex)
+        assertTrue(loop.isFinalSegment)
         assertFalse(loop.shouldRestart())
         assertEquals(2, loop.completedRestarts)
+        assertEquals(2, loop.segmentIndex)
     }
 
     @Test
@@ -60,7 +115,8 @@ class AcousticPlaybackTimelineTest {
         repeat(10) {
             assertTrue(loop.shouldRestart())
         }
-        assertEquals(0, loop.completedRestarts)
+        assertEquals(10, loop.completedRestarts)
+        assertEquals(10, loop.segmentIndex)
     }
 
     @Test
