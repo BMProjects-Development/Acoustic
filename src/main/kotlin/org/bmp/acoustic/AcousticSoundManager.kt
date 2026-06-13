@@ -3,7 +3,11 @@ package org.bmp.acoustic
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.PacketDistributor
+import java.util.function.Predicate
 import java.util.UUID
+import kotlin.jvm.JvmName
+import kotlin.jvm.JvmOverloads
+import kotlin.jvm.JvmSynthetic
 
 /**
  * Серверный менеджер воспроизведения звуков.
@@ -114,6 +118,7 @@ class SoundBuilder(
      * Если включено, звук участвует в музыкальном арбитраже и блокирует
      * vanilla music до завершения или остановки.
      */
+    @JvmOverloads
     fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
 
     /** Приоритет музыкального арбитража. Vanilla music имеет приоритет 0. */
@@ -136,7 +141,13 @@ class SoundBuilder(
      * }
      * ```
      */
+    @JvmSynthetic
     fun condition(predicate: (ServerPlayer) -> Boolean) = apply { condition = predicate }
+
+    @JvmName("condition")
+    fun conditionPredicate(predicate: Predicate<ServerPlayer>) = apply {
+        condition = { player -> predicate.test(player) }
+    }
 
     /**
      * Отправить пакет воспроизведения целевым игрокам.
@@ -235,6 +246,7 @@ class UpdateBuilder(
     fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
 
     /** Плавно изменить громкость до [v] за [transition] секунд. */
+    @JvmOverloads
     fun volume(v: Float, transition: Float = 0f) = apply {
         volume = AcousticFloatUpdate(
             value = unitVolume(v),
@@ -243,6 +255,7 @@ class UpdateBuilder(
     }
 
     /** Плавно изменить pitch до [p] за [transition] секунд. */
+    @JvmOverloads
     fun pitch(p: Float, transition: Float = 0f) = apply {
         pitch = AcousticFloatUpdate(
             value = playbackPitch(p),
@@ -257,6 +270,7 @@ class UpdateBuilder(
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
 
     /** Обновить участие звука в музыкальном арбитраже. */
+    @JvmOverloads
     fun exclusive(enabled: Boolean = true) = apply { exclusive = enabled }
 
     /** Обновить приоритет музыкального арбитража. */
