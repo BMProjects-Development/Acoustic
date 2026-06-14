@@ -1,5 +1,9 @@
 # Acoustic
 
+<div align="center">
+<img width="400" height="400" alt="Acoustic-Icon" src="https://github.com/user-attachments/assets/d64c54db-4944-4506-b7b3-da10e444d6ce" />
+</div>
+
 Server-driven audio playback for NeoForge mods.
 
 Acoustic lets a server-side mod start, stop, and update custom OGG sounds on
