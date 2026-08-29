@@ -1,6 +1,5 @@
 package org.bmp.acoustic.client
 
-import com.mojang.logging.LogUtils
 import net.minecraft.client.sounds.AudioStream
 import org.bmp.acoustic.AcousticPlaybackSettings
 import org.lwjgl.stb.STBVorbis
@@ -12,8 +11,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import javax.sound.sampled.AudioFormat
-
-private val LOGGER = LogUtils.getLogger()
 
 class OpenALAcousticStream(
     inputStream: InputStream,
@@ -34,8 +31,7 @@ class OpenALAcousticStream(
 
     init {
         try {
-            val bytes = inputStream.readBytes()
-            inputStream.close()
+            val bytes = inputStream.use(InputStream::readBytes)
 
             fileBuffer = MemoryUtil.memAlloc(bytes.size).apply {
                 put(bytes)
@@ -66,23 +62,40 @@ class OpenALAcousticStream(
             )
             loopState = AcousticLoopState(instance.loopCount)
 
-            seekToStart()
+            if (timeline?.segmentLengthSamples == 0) {
+                markDecodedEnd()
+            } else {
+                check(seekToStart()) { "STB vorbis seek to playback start failed" }
+            }
         } catch (e: Exception) {
-            LOGGER.warn("Failed to open acoustic stream {}", instance.soundId, e)
+            releaseNativeResources()
             isClosed = true
             decodedEndReached = true
-            instance.onStreamFailed()
-            if (!::format.isInitialized)
-                format = AudioFormat(48000f, 16, 2, true, false)
+            throw e
         }
     }
 
     override fun getFormat(): AudioFormat = format
 
-    fun updatePlaybackSettings(settings: AcousticPlaybackSettings) {
+    fun updatePlaybackSettings(
+        settings: AcousticPlaybackSettings,
+        restartLoopCount: Boolean = true,
+        restartFadeInCycle: Boolean = true,
+    ) {
         synchronized(playbackLock) {
             if (isClosed || handle == 0L) return
 
+            val currentLoopState = loopState
+            val nextLoopState = if (restartLoopCount || currentLoopState == null) {
+                AcousticLoopState(settings.loopCount)
+            } else {
+                currentLoopState
+            }
+            val fadeInOriginSegmentIndex = if (restartFadeInCycle) {
+                nextLoopState.segmentIndex
+            } else {
+                timeline?.fadeInOriginSegmentIndex ?: nextLoopState.segmentIndex
+            }
             val nextTimeline = AcousticPlaybackTimeline(
                 sampleRate = sampleRate,
                 totalSamples = STBVorbis.stb_vorbis_stream_length_in_samples(handle),
@@ -92,26 +105,29 @@ class OpenALAcousticStream(
                 fadeOutSeconds = settings.fadeOut,
                 repeatFadeInOnLoop = settings.repeatFadeInOnLoop,
                 repeatFadeOutOnLoop = settings.repeatFadeOutOnLoop,
+                fadeInOriginSegmentIndex = fadeInOriginSegmentIndex,
             )
 
             timeline = nextTimeline
-            loopState = AcousticLoopState(settings.loopCount)
+            loopState = nextLoopState
 
             if (nextTimeline.segmentLengthSamples <= 0) {
                 markDecodedEnd()
                 return
             }
 
+            decodedEndReached = false
+
             val currentSample = STBVorbis.stb_vorbis_get_sample_offset(handle)
             if (currentSample !in nextTimeline.segmentStartSample until nextTimeline.segmentEndSample) {
-                seekToStart()
+                if (!seekToStart()) markDecodedEnd()
             }
         }
     }
 
     override fun read(size: Int): ByteBuffer {
         return synchronized(playbackLock) {
-            val result = MemoryUtil.memAlloc(size).order(ByteOrder.nativeOrder())
+            val result = MemoryUtil.memAlloc(size).order(ByteOrder.LITTLE_ENDIAN)
             val playbackTimeline = timeline
 
             if (isClosed || handle == 0L || decodedEndReached ||
@@ -122,6 +138,7 @@ class OpenALAcousticStream(
                 result
             } else {
                 var bytesWritten = 0
+                var retriedAfterEmptyDecode = false
 
                 while (bytesWritten < size && !decodedEndReached) {
                     val currentSample = STBVorbis.stb_vorbis_get_sample_offset(handle)
@@ -142,12 +159,16 @@ class OpenALAcousticStream(
                         val samplesRead = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, channels, tempShorts)
 
                         if (samplesRead <= 0) {
-                            if (tryLoop()) continue
+                            if (!retriedAfterEmptyDecode && tryLoop()) {
+                                retriedAfterEmptyDecode = true
+                                continue
+                            }
 
                             markDecodedEnd()
                             break
                         }
 
+                        retriedAfterEmptyDecode = false
                         val shortsCount = samplesRead * channels
                         tempShorts.limit(shortsCount)
                         applyPlaybackEnvelope(tempShorts, playbackTimeline, currentSample, samplesRead)
@@ -169,13 +190,13 @@ class OpenALAcousticStream(
     private fun tryLoop(): Boolean {
         val loop = loopState ?: return false
         if (!loop.shouldRestart()) return false
-        seekToStart()
-        return true
+        return seekToStart().also { succeeded ->
+            if (!succeeded) markDecodedEnd()
+        }
     }
 
-    private fun seekToStart() {
+    private fun seekToStart(): Boolean =
         STBVorbis.stb_vorbis_seek(handle, timeline?.segmentStartSample ?: 0)
-    }
 
     private fun applyPlaybackEnvelope(
         samples: ShortBuffer,
@@ -212,13 +233,17 @@ class OpenALAcousticStream(
         synchronized(playbackLock) {
             if (!isClosed) {
                 isClosed = true
-                if (handle != 0L) {
-                    STBVorbis.stb_vorbis_close(handle)
-                    handle = 0L
-                }
-                fileBuffer?.let { MemoryUtil.memFree(it) }
-                fileBuffer = null
+                releaseNativeResources()
             }
         }
+    }
+
+    private fun releaseNativeResources() {
+        if (handle != 0L) {
+            STBVorbis.stb_vorbis_close(handle)
+            handle = 0L
+        }
+        fileBuffer?.let(MemoryUtil::memFree)
+        fileBuffer = null
     }
 }

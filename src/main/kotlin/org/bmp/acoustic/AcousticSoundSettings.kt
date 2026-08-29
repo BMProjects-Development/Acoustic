@@ -1,5 +1,10 @@
 package org.bmp.acoustic
 
+import kotlin.math.ceil
+
+internal const val DEFAULT_SOUND_RANGE = 16f
+internal const val DEFAULT_SOURCE_TIMEOUT = 10f
+
 internal fun nonNegativeSeconds(seconds: Float): Float =
     if (seconds.isFinite()) seconds.coerceAtLeast(0f) else 0f
 
@@ -13,10 +18,29 @@ internal fun playbackPitch(pitch: Float): Float =
     if (pitch.isFinite()) pitch.coerceIn(0.5f, 2f) else 1f
 
 internal fun soundLoopCount(loopCount: Int): Int =
-    loopCount.coerceAtLeast(0)
+    if (loopCount >= 0) loopCount else 1
 
 internal fun soundPriority(priority: Int): Int =
     priority.coerceAtLeast(0)
+
+internal fun soundRange(distance: Float): Float =
+    if (distance.isFinite() && distance > 0f) distance else DEFAULT_SOUND_RANGE
+
+internal fun emitterResolveTimeout(seconds: Float): Float =
+    if (seconds.isFinite() && seconds >= 0f) seconds else DEFAULT_SOURCE_TIMEOUT
+
+internal fun durationTicks(seconds: Float): Int {
+    if (!seconds.isFinite() || seconds <= 0f) return 0
+    val ticks = seconds * 20f
+    if (!ticks.isFinite() || ticks >= Int.MAX_VALUE.toFloat()) return Int.MAX_VALUE
+    return ceil(ticks.toDouble()).toInt().coerceAtLeast(1)
+}
+
+internal fun emitterResolveTimeoutTicks(seconds: Float): Int {
+    val normalized = emitterResolveTimeout(seconds)
+    if (normalized == 0f) return 0
+    return durationTicks(normalized)
+}
 
 data class AcousticFloatUpdate(
     val value: Float,

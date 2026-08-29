@@ -1,8 +1,6 @@
 package org.bmp.acoustic.client
 
-import kotlin.math.roundToInt
-
-private const val TICKS_PER_SECOND = 20f
+import org.bmp.acoustic.durationTicks
 
 class AcousticParameterTransition(initialValue: Float) {
     var current: Float = initialValue
@@ -14,7 +12,7 @@ class AcousticParameterTransition(initialValue: Float) {
     private var durationTicks: Int = 0
 
     fun update(target: Float, transitionSeconds: Float) {
-        val ticks = (transitionSeconds * TICKS_PER_SECOND).roundToInt().coerceAtLeast(0)
+        val ticks = durationTicks(transitionSeconds)
         if (ticks <= 0) {
             current = target
             startValue = target

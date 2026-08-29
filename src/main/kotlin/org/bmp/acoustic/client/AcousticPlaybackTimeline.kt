@@ -9,6 +9,7 @@ class AcousticPlaybackTimeline(
     fadeOutSeconds: Float,
     private val repeatFadeInOnLoop: Boolean = true,
     private val repeatFadeOutOnLoop: Boolean = true,
+    internal val fadeInOriginSegmentIndex: Int = 0,
 ) {
     val sampleRate: Int = sampleRate.coerceAtLeast(1)
     val totalSamples: Int = totalSamples.coerceAtLeast(0)
@@ -36,16 +37,16 @@ class AcousticPlaybackTimeline(
     }
 
     fun finiteDurationSeconds(loopCount: Int): Float? {
-        val normalizedLoopCount = loopCount.coerceAtLeast(0)
+        val normalizedLoopCount = if (loopCount >= 0) loopCount else 1
         if (normalizedLoopCount == 0) return null
-        return segmentLengthSamples * normalizedLoopCount / sampleRate.toFloat()
+        return (segmentLengthSamples.toDouble() * normalizedLoopCount / sampleRate).toFloat()
     }
 
     private fun resolveEndSample(seconds: Float): Int =
         if (seconds.isFinite() && seconds > 0f) secondsToSample(seconds) else totalSamples
 
     private fun shouldApplyFadeIn(segmentIndex: Int): Boolean =
-        repeatFadeInOnLoop || segmentIndex <= 0
+        repeatFadeInOnLoop || segmentIndex == fadeInOriginSegmentIndex
 
     private fun shouldApplyFadeOut(isFinalSegment: Boolean): Boolean =
         repeatFadeOutOnLoop || isFinalSegment
@@ -59,7 +60,7 @@ class AcousticPlaybackTimeline(
 }
 
 class AcousticLoopState(loopCount: Int) {
-    private val loopCount = loopCount.coerceAtLeast(0)
+    private val loopCount = if (loopCount >= 0) loopCount else 1
     var completedRestarts: Int = 0
         private set
     var segmentIndex: Int = 0

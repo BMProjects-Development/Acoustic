@@ -17,6 +17,8 @@ vanilla `sounds.json` недостаточно.
 - Прямой стриминг OGG из assets мода.
 - Количество повторов, бесконечные циклы, начальное и конечное смещение.
 - Fade in, fade out, изменение громкости и pitch во время воспроизведения.
+- Непрерывные позиционные звуки для точек мира, entity и attachment.
+- Расширяемые emitter-типы для моделей, костей и сторонних рендер-библиотек.
 - Условия для игроков, которые вычисляются на сервере перед отправкой пакетов.
 - Музыкальный арбитраж для эксклюзивных треков, которые могут затухать или
   блокировать vanilla music.
@@ -25,8 +27,8 @@ vanilla `sounds.json` недостаточно.
 ## Требования
 
 - Minecraft `1.21.1`
-- NeoForge `21.1+`
-- Kotlin for Forge `5.3+`
+- NeoForge `21.1.x`
+- Kotlin for Forge `5.9+`
 
 Acoustic является библиотечным модом. Сам по себе он не добавляет игровой
 контент; он предоставляет API для других модов и серверной логики.
@@ -116,6 +118,83 @@ AcousticApi.stop(instanceId, player)
   music до завершения или остановки звука.
 - `priority(value)` позволяет Acoustic-трекам с большим приоритетом вытеснять
   управляемые треки с меньшим приоритетом.
+
+## Позиционные источники
+
+Звук можно расположить в фиксированной точке или привязать к движущейся entity:
+
+OpenAL позиционирует только mono-источники. Для любого звука, который может
+стать позиционным, используйте mono OGG; stereo OGG подходит для воспроизведения
+относительно слушателя.
+
+```kotlin
+Acoustic.soundManager
+    .play(sound, players)
+    .at(10.0, 64.0, -4.0)
+    .range(48f)
+    .execute()
+
+Acoustic.soundManager
+    .play(sound, players)
+    .follow(entity, AcousticEntityAnchor.CENTER)
+    .range(32f)
+    .execute()
+```
+
+Поддерживаются и стандартные точки `EntityAttachment`:
+
+```kotlin
+Acoustic.soundManager
+    .play(sound, players)
+    .attachTo(entity, EntityAttachment.NAME_TAG)
+    .execute()
+```
+
+Источник активного звука можно заменить без перезапуска OGG-потока:
+
+```kotlin
+Acoustic.soundManager
+    .update(instanceId, players)
+    .follow(otherEntity)
+    .execute()
+```
+
+## Attachment моделей и костей
+
+Рендереры, которые уже вычисляют мировую позицию кости, могут публиковать её
+через push API. ID должен одинаково формироваться на сервере и клиенте.
+
+```kotlin
+val attachmentId = ResourceLocation.fromNamespaceAndPath(
+    "mymod",
+    "entity/$entityUuid/bone/engine",
+)
+
+// Клиент: handle живёт столько же, сколько модель или другой владелец точки.
+val handle = AcousticClientAttachments.register(attachmentId)
+handle.update(boneWorldPosition)
+
+// Сервер: воспроизведение следует за опубликованной точкой.
+Acoustic.soundManager
+    .play(sound, players)
+    .attachTo(AcousticAttachments.named(attachmentId))
+    .sourceTimeout(5f)
+    .execute()
+
+// Клиент: при окончательном удалении владельца.
+handle.close()
+```
+
+`markTemporarilyUnavailable()` сообщает, что модель временно не вычислялась,
+например из-за culling. Уже запущенный звук сохранит последнюю позицию и не
+прервётся. До первого появления attachment начало аудио и его timeline ожидают;
+`sourceTimeout(0f)` отключает ограничение ожидания.
+
+Если push API недостаточно, интеграция может создать собственный
+`AcousticEmitterType<T>` с `Codec<T>` и зарегистрировать на клиенте фабрику через
+`AcousticClientEmitters.register(type, factory)`. Tracker возвращает состояния
+`Relative`, `Available`, `Pending`, `TemporarilyUnavailable` или `Removed`, поэтому
+Acoustic не требует прямой зависимости от конкретной библиотеки моделей.
 
 ## Сборка
 

@@ -44,4 +44,14 @@ class AcousticParameterTransitionTest {
         assertTrue(transition.current > valueBeforeReplacement)
         assertTrue(transition.current < 1f)
     }
+
+    @Test
+    fun `very short positive transition is not applied immediately`() {
+        val transition = AcousticParameterTransition(1f)
+
+        transition.update(target = 0f, transitionSeconds = 0.001f)
+
+        assertEquals(1f, transition.current)
+        assertEquals(0f, transition.tick())
+    }
 }

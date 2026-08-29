@@ -3,6 +3,7 @@ package org.bmp.acoustic.client
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -58,6 +59,32 @@ class AcousticPlaybackTimelineTest {
         assertEquals(0.5f, timeline.volumeFactor(1_000, segmentIndex = 0), absoluteTolerance = 0.001f)
         assertEquals(1f, timeline.volumeFactor(0, segmentIndex = 1))
         assertEquals(1f, timeline.volumeFactor(1_000, segmentIndex = 1))
+    }
+
+    @Test
+    fun `runtime fade in uses current segment as its one-shot origin`() {
+        val loop = AcousticLoopState(loopCount = 4)
+        assertTrue(loop.shouldRestart())
+        assertEquals(1, loop.segmentIndex)
+
+        val timeline = AcousticPlaybackTimeline(
+            sampleRate = 1_000,
+            totalSamples = 10_000,
+            startSeconds = 0f,
+            endSeconds = 10f,
+            fadeInSeconds = 2f,
+            fadeOutSeconds = 0f,
+            repeatFadeInOnLoop = false,
+            fadeInOriginSegmentIndex = loop.segmentIndex,
+        )
+
+        assertEquals(0f, timeline.volumeFactor(0, segmentIndex = 1))
+        assertEquals(0.5f, timeline.volumeFactor(1_000, segmentIndex = 1), absoluteTolerance = 0.001f)
+        assertEquals(1f, timeline.volumeFactor(0, segmentIndex = 2))
+
+        assertTrue(loop.shouldRestart())
+        assertEquals(2, loop.completedRestarts)
+        assertEquals(2, loop.segmentIndex)
     }
 
     @Test
@@ -120,6 +147,14 @@ class AcousticPlaybackTimelineTest {
     }
 
     @Test
+    fun `negative loop count falls back to a single segment`() {
+        val loop = AcousticLoopState(loopCount = -1)
+
+        assertFalse(loop.shouldRestart())
+        assertEquals(0, loop.completedRestarts)
+    }
+
+    @Test
     fun `uses eof when end offset is negative`() {
         val timeline = AcousticPlaybackTimeline(
             sampleRate = 1_000,
@@ -134,5 +169,21 @@ class AcousticPlaybackTimelineTest {
         assertEquals(12_000, timeline.segmentEndSample)
         assertEquals(7_000, timeline.segmentLengthSamples)
         assertNull(timeline.finiteDurationSeconds(loopCount = 0))
+    }
+
+    @Test
+    fun `finite duration does not overflow for large loop counts`() {
+        val timeline = AcousticPlaybackTimeline(
+            sampleRate = 1,
+            totalSamples = Int.MAX_VALUE,
+            startSeconds = 0f,
+            endSeconds = -1f,
+            fadeInSeconds = 0f,
+            fadeOutSeconds = 0f,
+        )
+
+        val duration = assertNotNull(timeline.finiteDurationSeconds(Int.MAX_VALUE))
+        assertTrue(duration.isFinite())
+        assertTrue(duration > Int.MAX_VALUE.toFloat())
     }
 }

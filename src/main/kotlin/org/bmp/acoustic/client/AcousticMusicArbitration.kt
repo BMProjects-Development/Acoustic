@@ -19,9 +19,27 @@ object AcousticMusicArbitration {
         activeSounds: Iterable<AcousticMusicState>,
         exclusive: Boolean,
         priority: Int,
+    ): AcousticMusicDecision = planCandidate(
+        activeSounds = activeSounds,
+        managedMusic = exclusive || priority > 0,
+        priority = priority,
+    )
+
+    fun planUpdate(
+        activeSounds: Iterable<AcousticMusicState>,
+        updatedSound: AcousticMusicState,
+    ): AcousticMusicDecision = planCandidate(
+        activeSounds = activeSounds.filterNot { it.instanceId == updatedSound.instanceId },
+        managedMusic = updatedSound.blocksMinecraftMusic,
+        priority = updatedSound.priority,
+    )
+
+    private fun planCandidate(
+        activeSounds: Iterable<AcousticMusicState>,
+        managedMusic: Boolean,
+        priority: Int,
     ): AcousticMusicDecision {
         val normalizedPriority = priority.coerceAtLeast(0)
-        val managedMusic = exclusive || normalizedPriority > 0
         if (!managedMusic) return AcousticMusicDecision(shouldPlay = true, fadeOutInstanceIds = emptySet())
 
         if (activeSounds.any { it.blocksMinecraftMusic && it.normalizedPriority >= normalizedPriority }) {

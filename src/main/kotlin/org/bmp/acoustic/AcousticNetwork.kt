@@ -3,11 +3,17 @@ package org.bmp.acoustic
 import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 import org.bmp.acoustic.client.AcousticClientManager
+import org.bmp.acoustic.source.AcousticEmitters
+import org.bmp.acoustic.source.SerializedAcousticEmitter
+import kotlin.jvm.JvmStatic
+
+private const val NETWORK_VERSION = "2"
 
 /**
  * @param instanceId unique ID used to stop this specific playback instance
@@ -36,6 +42,9 @@ data class PlayAcousticSoundPayload(
     val priorityFadeOut: Float,
     val repeatFadeInOnLoop: Boolean = true,
     val repeatFadeOutOnLoop: Boolean = true,
+    val emitter: SerializedAcousticEmitter = AcousticEmitters.listener().serialize(NbtOps.INSTANCE),
+    val range: Float = DEFAULT_SOUND_RANGE,
+    val sourceTimeout: Float = DEFAULT_SOURCE_TIMEOUT,
 ) : CustomPacketPayload {
 
     companion object {
@@ -59,6 +68,9 @@ data class PlayAcousticSoundPayload(
                     priorityFadeOut = buf.readFloat(),
                     repeatFadeInOnLoop = buf.readBoolean(),
                     repeatFadeOutOnLoop = buf.readBoolean(),
+                    emitter = buf.readSerializedEmitter(),
+                    range = buf.readFloat(),
+                    sourceTimeout = buf.readFloat(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: PlayAcousticSoundPayload) {
@@ -76,6 +88,9 @@ data class PlayAcousticSoundPayload(
                     buf.writeFloat(v.priorityFadeOut)
                     buf.writeBoolean(v.repeatFadeInOnLoop)
                     buf.writeBoolean(v.repeatFadeOutOnLoop)
+                    buf.writeSerializedEmitter(v.emitter)
+                    buf.writeFloat(v.range)
+                    buf.writeFloat(v.sourceTimeout)
                 }
             }
     }
@@ -126,6 +141,8 @@ data class UpdateAcousticSoundPayload(
     val priorityFadeOut: Float?,
     val repeatFadeInOnLoop: Boolean? = null,
     val repeatFadeOutOnLoop: Boolean? = null,
+    val emitter: SerializedAcousticEmitter? = null,
+    val range: Float? = null,
 ) : CustomPacketPayload {
 
     fun hasPlaybackSettingsUpdate(): Boolean =
@@ -157,6 +174,8 @@ data class UpdateAcousticSoundPayload(
                     priorityFadeOut = buf.readNullableFloat(),
                     repeatFadeInOnLoop = buf.readNullableBoolean(),
                     repeatFadeOutOnLoop = buf.readNullableBoolean(),
+                    emitter = buf.readNullableSerializedEmitter(),
+                    range = buf.readNullableFloat(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: UpdateAcousticSoundPayload) {
@@ -173,6 +192,8 @@ data class UpdateAcousticSoundPayload(
                     buf.writeNullableFloat(v.priorityFadeOut)
                     buf.writeNullableBoolean(v.repeatFadeInOnLoop)
                     buf.writeNullableBoolean(v.repeatFadeOutOnLoop)
+                    buf.writeNullableSerializedEmitter(v.emitter)
+                    buf.writeNullableFloat(v.range)
                 }
             }
     }
@@ -222,20 +243,42 @@ private fun RegistryFriendlyByteBuf.writeNullableFloatUpdate(value: AcousticFloa
     }
 }
 
-@EventBusSubscriber(modid = "acoustic", bus = EventBusSubscriber.Bus.MOD)
-object ModEvents {
-    @SubscribeEvent
-    fun registerPayloads(event: RegisterPayloadHandlersEvent) {
-        val r = event.registrar("acoustic")
+private fun RegistryFriendlyByteBuf.readSerializedEmitter(): SerializedAcousticEmitter =
+    SerializedAcousticEmitter(
+        typeId = readResourceLocation(),
+        data = requireNotNull(readNbt()) { "Acoustic emitter data is missing" },
+    )
 
-        r.playToClient(PlayAcousticSoundPayload.ID, PlayAcousticSoundPayload.CODEC) { payload, ctx ->
-            ctx.enqueueWork { AcousticClientManager.handlePlaySound(payload) }
-        }
-        r.playToClient(StopAcousticSoundPayload.ID, StopAcousticSoundPayload.CODEC) { payload, ctx ->
-            ctx.enqueueWork { AcousticClientManager.handleStopSound(payload) }
-        }
-        r.playToClient(UpdateAcousticSoundPayload.ID, UpdateAcousticSoundPayload.CODEC) { payload, ctx ->
-            ctx.enqueueWork { AcousticClientManager.handleUpdateSound(payload) }
+private fun RegistryFriendlyByteBuf.writeSerializedEmitter(value: SerializedAcousticEmitter) {
+    writeResourceLocation(value.typeId)
+    writeNbt(value.data)
+}
+
+private fun RegistryFriendlyByteBuf.readNullableSerializedEmitter(): SerializedAcousticEmitter? =
+    if (readBoolean()) readSerializedEmitter() else null
+
+private fun RegistryFriendlyByteBuf.writeNullableSerializedEmitter(value: SerializedAcousticEmitter?) {
+    writeBoolean(value != null)
+    if (value != null) writeSerializedEmitter(value)
+}
+
+@EventBusSubscriber(modid = "acoustic")
+class ModEvents private constructor() {
+    companion object {
+        @JvmStatic
+        @SubscribeEvent
+        fun registerPayloads(event: RegisterPayloadHandlersEvent) {
+            val registrar = event.registrar(NETWORK_VERSION)
+
+            registrar.playToClient(PlayAcousticSoundPayload.ID, PlayAcousticSoundPayload.CODEC) { payload, _ ->
+                AcousticClientManager.handlePlaySound(payload)
+            }
+            registrar.playToClient(StopAcousticSoundPayload.ID, StopAcousticSoundPayload.CODEC) { payload, _ ->
+                AcousticClientManager.handleStopSound(payload)
+            }
+            registrar.playToClient(UpdateAcousticSoundPayload.ID, UpdateAcousticSoundPayload.CODEC) { payload, _ ->
+                AcousticClientManager.handleUpdateSound(payload)
+            }
         }
     }
 }

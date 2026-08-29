@@ -117,4 +117,49 @@ class AcousticMusicArbitrationTest {
         assertFalse(samePriority.shouldPlay)
         assertFalse(lowerPriority.shouldPlay)
     }
+
+    @Test
+    fun `runtime promotion displaces lower priority sound without comparing itself`() {
+        val updated = AcousticMusicState("updated", blocksMinecraftMusic = true, priority = 5)
+        val decision = AcousticMusicArbitration.planUpdate(
+            activeSounds = listOf(
+                updated,
+                AcousticMusicState("low", blocksMinecraftMusic = true, priority = 1),
+            ),
+            updatedSound = updated,
+        )
+
+        assertTrue(decision.shouldPlay)
+        assertEquals(setOf("low"), decision.fadeOutInstanceIds)
+    }
+
+    @Test
+    fun `runtime demotion loses to an equal or higher priority sound`() {
+        val updated = AcousticMusicState("updated", blocksMinecraftMusic = true, priority = 1)
+        val decision = AcousticMusicArbitration.planUpdate(
+            activeSounds = listOf(
+                updated,
+                AcousticMusicState("current", blocksMinecraftMusic = true, priority = 1),
+            ),
+            updatedSound = updated,
+        )
+
+        assertFalse(decision.shouldPlay)
+        assertEquals(emptySet(), decision.fadeOutInstanceIds)
+    }
+
+    @Test
+    fun `disabling runtime music management keeps the sound playing`() {
+        val updated = AcousticMusicState("updated", blocksMinecraftMusic = false, priority = 0)
+        val decision = AcousticMusicArbitration.planUpdate(
+            activeSounds = listOf(
+                updated,
+                AcousticMusicState("current", blocksMinecraftMusic = true, priority = 10),
+            ),
+            updatedSound = updated,
+        )
+
+        assertTrue(decision.shouldPlay)
+        assertEquals(emptySet(), decision.fadeOutInstanceIds)
+    }
 }

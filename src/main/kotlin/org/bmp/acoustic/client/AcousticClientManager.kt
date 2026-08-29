@@ -1,5 +1,6 @@
 package org.bmp.acoustic.client
 
+import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.sounds.SoundInstance
 import net.minecraft.client.sounds.AudioStream
@@ -7,86 +8,139 @@ import net.minecraft.resources.ResourceLocation
 import org.bmp.acoustic.PlayAcousticSoundPayload
 import org.bmp.acoustic.StopAcousticSoundPayload
 import org.bmp.acoustic.UpdateAcousticSoundPayload
+import org.bmp.acoustic.client.source.AcousticClientAttachments
+import org.bmp.acoustic.client.source.AcousticClientEmitters
 import java.util.concurrent.ConcurrentHashMap
+
+private val LOGGER = LogUtils.getLogger()
 
 object AcousticClientManager {
     private val activeSounds = ConcurrentHashMap<String, AcousticSoundInstance>()
 
     fun handlePlaySound(payload: PlayAcousticSoundPayload) {
-        val mc = Minecraft.getInstance()
-        activeSounds.remove(payload.instanceId)?.let { stopSound(it) }
+        activeSounds.remove(payload.instanceId)?.let { disposeSound(it, stop = true) }
 
-        val decision = AcousticMusicArbitration.planIncoming(
-            activeSounds = activeMusicStates(),
-            exclusive = payload.exclusive,
-            priority = payload.priority,
-        )
-        if (!decision.shouldPlay) return
-        fadeOutSounds(decision.fadeOutInstanceIds, payload.priorityFadeOut)
-
-        val instance = AcousticSoundInstance(payload)
+        val emitterTracker = AcousticClientEmitters.create(payload.emitter) ?: return
+        val instance = AcousticSoundInstance(payload, emitterTracker)
         activeSounds[payload.instanceId] = instance
-        mc.soundManager.play(instance)
+
+        when (instance.resolveStartState()) {
+            AcousticSoundStartState.READY -> startSound(payload.instanceId, instance)
+            AcousticSoundStartState.PENDING -> Unit
+            AcousticSoundStartState.REMOVED -> removeSound(payload.instanceId, instance)
+        }
     }
 
     fun handleStopSound(payload: StopAcousticSoundPayload) {
         val instance = activeSounds[payload.instanceId] ?: return
-        if (payload.fadeOut > 0f) {
+        if (!instance.hasStarted) {
+            removeSound(payload.instanceId, instance)
+        } else if (payload.fadeOut > 0f) {
             instance.beginFadeOut(payload.fadeOut)
         } else {
-            instance.stopSound()
-            AcousticSoundContext.unregister(instance)
-            activeSounds.remove(payload.instanceId)
+            activeSounds.remove(payload.instanceId, instance)
+            disposeSound(instance, stop = true)
         }
     }
 
     fun handleUpdateSound(payload: UpdateAcousticSoundPayload) {
-        activeSounds[payload.instanceId]?.applyUpdate(payload)
+        val instance = activeSounds[payload.instanceId] ?: return
+        val impact = instance.applyUpdate(payload)
+        if (impact.musicArbitrationChanged) {
+            reconcileUpdatedSound(payload.instanceId, instance)
+        }
     }
 
-    fun onSoundFinished(instanceId: String) {
-        activeSounds.remove(instanceId)
+    fun onSoundFinished(instanceId: String, instance: AcousticSoundInstance) {
+        removeSound(instanceId, instance)
     }
 
-    fun syncWithSoundEngine(liveInstances: Collection<SoundInstance>) {
+    fun handleSoundHookReplacement(instance: AcousticSoundInstance) {
+        removeSound(instance.instanceId, instance)
+    }
+
+    fun handleSoundEnginePlayResult(instance: AcousticSoundInstance, registered: Boolean) {
+        if (activeSounds[instance.instanceId] !== instance) return
+        if (!registered) removeSound(instance.instanceId, instance)
+    }
+
+    fun handleStreamReady(instance: AcousticSoundInstance) {
+        if (activeSounds[instance.instanceId] !== instance || !instance.isReadyForMusicArbitration) return
+        reconcileUpdatedSound(instance.instanceId, instance)
+    }
+
+    fun syncWithSoundEngine(liveInstances: Collection<SoundInstance>, paused: Boolean) {
         val liveAcousticInstances = liveInstances
             .filterIsInstance<AcousticSoundInstance>()
             .toSet()
 
         for ((instanceId, instance) in activeSounds) {
-            if (instance !in liveAcousticInstances) {
-                AcousticSoundContext.unregister(instance)
-                activeSounds.remove(instanceId, instance)
+            if (!instance.hasStarted) {
+                if (paused) continue
+                when (instance.tickStartState()) {
+                    AcousticSoundStartState.READY -> startSound(instanceId, instance)
+                    AcousticSoundStartState.PENDING -> Unit
+                    AcousticSoundStartState.REMOVED -> removeSound(instanceId, instance)
+                }
+            } else if (instance !in liveAcousticInstances) {
+                removeSound(instanceId, instance)
             }
         }
     }
 
-    fun createOpenALStream(location: ResourceLocation, instance: AcousticSoundInstance): AudioStream {
-        val resource = Minecraft.getInstance().resourceManager.getResourceOrThrow(location)
-        val stream = OpenALAcousticStream(resource.open(), instance)
-        instance.attachStream(stream)
-        return stream
+    fun refreshEmitterPositions() {
+        for (instance in activeSounds.values) {
+            instance.refreshEmitterPosition()
+        }
     }
 
-    fun getActiveCount(): Int = activeSounds.size
-    fun isPlaying(instanceId: String): Boolean = activeSounds.containsKey(instanceId)
+    fun handleSoundEngineReset() {
+        val instances = activeSounds.values.toList()
+        activeSounds.clear()
+        instances.forEach { disposeSound(it, stop = true) }
+    }
+
+    fun resetSession() {
+        handleSoundEngineReset()
+        AcousticClientAttachments.clear()
+    }
+
+    internal fun createOpenALStream(location: ResourceLocation, instance: AcousticSoundInstance): AudioStream {
+        try {
+            val resource = Minecraft.getInstance().resourceManager.getResourceOrThrow(location)
+            val stream = OpenALAcousticStream(resource.open(), instance)
+            if (instance.attachStream(stream)) {
+                Minecraft.getInstance().execute { handleStreamReady(instance) }
+            }
+            return stream
+        } catch (error: Exception) {
+            instance.onStreamFailed()
+            LOGGER.warn("Failed to load acoustic stream {}", location, error)
+            throw error
+        }
+    }
+
+    fun getActiveCount(): Int = activeSounds.values.count(AcousticSoundInstance::hasStarted)
+    fun isPlaying(instanceId: String): Boolean = activeSounds[instanceId]?.hasStarted == true
 
     fun shouldBlockMinecraftMusic(): Boolean =
         AcousticMusicArbitration.shouldBlockMinecraftMusic(activeMusicStates())
 
     fun minecraftMusicFadeOutSeconds(): Float? =
         activeSounds.values
-            .filter { it.blocksMinecraftMusic }
+            .filter { it.isReadyForMusicArbitration && it.blocksMinecraftMusic }
             .minOfOrNull { it.priorityFadeOutSeconds }
 
     private fun activeMusicStates(): List<AcousticMusicState> =
-        activeSounds.map { (instanceId, instance) ->
-            AcousticMusicState(
-                instanceId = instanceId,
-                blocksMinecraftMusic = instance.blocksMinecraftMusic,
-                priority = instance.priority,
-            )
-        }
+        activeSounds
+            .filterValues { it.isReadyForMusicArbitration }
+            .map { (instanceId, instance) ->
+                AcousticMusicState(
+                    instanceId = instanceId,
+                    blocksMinecraftMusic = instance.blocksMinecraftMusic,
+                    priority = instance.priority,
+                )
+            }
 
     private fun fadeOutSounds(instanceIds: Set<String>, seconds: Float) {
         for (instanceId in instanceIds) {
@@ -94,8 +148,56 @@ object AcousticClientManager {
         }
     }
 
-    private fun stopSound(instance: AcousticSoundInstance) {
-        instance.stopSound()
-        AcousticSoundContext.unregister(instance)
+    private fun startSound(instanceId: String, instance: AcousticSoundInstance) {
+        if (activeSounds[instanceId] !== instance) return
+
+        val decision = AcousticMusicArbitration.planIncoming(
+            activeSounds = activeMusicStates(),
+            exclusive = instance.exclusive,
+            priority = instance.priority,
+        )
+        if (!decision.shouldPlay) {
+            removeSound(instanceId, instance)
+            return
+        }
+
+        instance.markStarted()
+        Minecraft.getInstance().soundManager.play(instance)
     }
+
+    private fun reconcileUpdatedSound(instanceId: String, instance: AcousticSoundInstance) {
+        if (activeSounds[instanceId] !== instance || !instance.isReadyForMusicArbitration) return
+
+        val decision = AcousticMusicArbitration.planUpdate(
+            activeSounds = activeMusicStates(),
+            updatedSound = instance.musicState(instanceId),
+        )
+        if (activeSounds[instanceId] !== instance || !instance.isReadyForMusicArbitration) return
+
+        if (!decision.shouldPlay) {
+            if (activeSounds.remove(instanceId, instance)) {
+                disposeSound(instance, stop = true)
+            }
+            return
+        }
+
+        fadeOutSounds(decision.fadeOutInstanceIds, instance.priorityFadeOutSeconds)
+    }
+
+    private fun removeSound(instanceId: String, instance: AcousticSoundInstance) {
+        if (activeSounds.remove(instanceId, instance)) {
+            disposeSound(instance)
+        }
+    }
+
+    private fun disposeSound(instance: AcousticSoundInstance, stop: Boolean = false) {
+        if (stop) instance.stopSound()
+        instance.dispose()
+    }
+
+    private fun AcousticSoundInstance.musicState(instanceId: String) = AcousticMusicState(
+        instanceId = instanceId,
+        blocksMinecraftMusic = blocksMinecraftMusic,
+        priority = priority,
+    )
 }

@@ -18,6 +18,8 @@ and other cases where vanilla `sounds.json` playback is too limited.
 - Direct OGG streaming from mod assets.
 - Loop counts, infinite loops, start offsets, and end offsets.
 - Fade in, fade out, runtime volume changes, and runtime pitch changes.
+- Continuous positional audio for world positions, entities, and attachments.
+- Extensible emitter types for models, bones, and third-party render libraries.
 - Optional player predicates evaluated on the server before packets are sent.
 - Music arbitration for exclusive tracks that can fade or block vanilla music.
 - Kotlin DSL and Java-friendly entry points.
@@ -25,8 +27,8 @@ and other cases where vanilla `sounds.json` playback is too limited.
 ## Requirements
 
 - Minecraft `1.21.1`
-- NeoForge `21.1+`
-- Kotlin for Forge `5.3+`
+- NeoForge `21.1.x`
+- Kotlin for Forge `5.9+`
 
 Acoustic is a library-style mod. It does not add gameplay content by itself; it
 provides an API that other mods and server logic can use.
@@ -115,6 +117,83 @@ AcousticApi.stop(instanceId, player)
   music until it ends or is stopped.
 - `priority(value)` lets higher-priority Acoustic tracks fade out lower-priority
   managed tracks.
+
+## Positional Sources
+
+Sounds can originate at a fixed world position or follow a moving entity:
+
+OpenAL spatializes mono sources only. Use a mono OGG for every sound that can
+become positional; stereo OGG remains suitable for listener-relative playback.
+
+```kotlin
+Acoustic.soundManager
+    .play(sound, players)
+    .at(10.0, 64.0, -4.0)
+    .range(48f)
+    .execute()
+
+Acoustic.soundManager
+    .play(sound, players)
+    .follow(entity, AcousticEntityAnchor.CENTER)
+    .range(32f)
+    .execute()
+```
+
+Standard Minecraft `EntityAttachment` points are supported as well:
+
+```kotlin
+Acoustic.soundManager
+    .play(sound, players)
+    .attachTo(entity, EntityAttachment.NAME_TAG)
+    .execute()
+```
+
+Changing the source of an active sound does not restart its OGG stream:
+
+```kotlin
+Acoustic.soundManager
+    .update(instanceId, players)
+    .follow(otherEntity)
+    .execute()
+```
+
+## Model and Bone Attachments
+
+A renderer that already calculates a bone's world position can publish it
+through the push API. The attachment ID must be derived identically on the
+server and client.
+
+```kotlin
+val attachmentId = ResourceLocation.fromNamespaceAndPath(
+    "mymod",
+    "entity/$entityUuid/bone/engine",
+)
+
+// Client: keep this handle for the lifetime of the model or attachment owner.
+val handle = AcousticClientAttachments.register(attachmentId)
+handle.update(boneWorldPosition)
+
+// Server: playback follows the published attachment.
+Acoustic.soundManager
+    .play(sound, players)
+    .attachTo(AcousticAttachments.named(attachmentId))
+    .sourceTimeout(5f)
+    .execute()
+
+// Client: close when the owner is permanently removed.
+handle.close()
+```
+
+`markTemporarilyUnavailable()` can be used when a model was not evaluated due
+to culling. A playing sound keeps its last position instead of being interrupted.
+Before the first position arrives, playback and its timeline wait for the source;
+`sourceTimeout(0f)` disables that wait limit.
+
+For integrations that need pull-based or otherwise custom behavior, define an
+`AcousticEmitterType<T>` with a `Codec<T>` and register its client factory through
+`AcousticClientEmitters.register(type, factory)`. Trackers report `Relative`,
+`Available`, `Pending`, `TemporarilyUnavailable`, or `Removed`, so Acoustic does
+not need a direct dependency on the model library.
 
 ## Building
 

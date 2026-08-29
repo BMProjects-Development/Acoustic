@@ -1,12 +1,15 @@
 package org.bmp.acoustic.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.ChannelAccess;
 import net.minecraft.client.sounds.SoundEngine;
+import net.minecraft.world.phys.Vec3;
 import org.bmp.acoustic.client.AcousticClientManager;
 import org.bmp.acoustic.client.AcousticFadeState;
 import org.bmp.acoustic.client.AcousticMinecraftMusic;
-import org.bmp.acoustic.client.AcousticSoundContext;
 import org.bmp.acoustic.client.AcousticSoundInstance;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -41,19 +44,38 @@ public abstract class MixinSoundEngine {
     @Invoker("calculateVolume")
     protected abstract float acoustic$calculateVolume(SoundInstance soundInstance);
 
-    @Inject(method = "play", at = @At("HEAD"), cancellable = true)
-    private void acoustic$beforePlay(SoundInstance soundInstance, CallbackInfo ci) {
-        if (soundInstance instanceof AcousticSoundInstance acoustic) {
-            if (acoustic.getBlocksMinecraftMusic()) {
-                acoustic$fadeMinecraftMusic(acoustic.getPriorityFadeOutSeconds());
-            }
-            AcousticSoundContext.register(acoustic);
-            return;
+    @WrapOperation(
+        method = "play",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/neoforged/neoforge/client/ClientHooks;playSound(Lnet/minecraft/client/sounds/SoundEngine;Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/resources/sounds/SoundInstance;"
+        )
+    )
+    private SoundInstance acoustic$filterHookedSound(
+        SoundEngine engine,
+        SoundInstance requested,
+        Operation<SoundInstance> original
+    ) {
+        SoundInstance selected = original.call(engine, requested);
+        if (requested instanceof AcousticSoundInstance acoustic && selected != requested) {
+            AcousticClientManager.INSTANCE.handleSoundHookReplacement(acoustic);
         }
 
-        if (AcousticMinecraftMusic.isMinecraftMusic(soundInstance)
+        if (selected != null
+                && !(selected instanceof AcousticSoundInstance)
+                && AcousticMinecraftMusic.isMinecraftMusic(selected)
                 && AcousticClientManager.INSTANCE.shouldBlockMinecraftMusic()) {
-            ci.cancel();
+            return null;
+        }
+        return selected;
+    }
+
+    @Inject(method = "play", at = @At("TAIL"))
+    private void acoustic$restoreUnclampedInitialVolume(SoundInstance soundInstance, CallbackInfo ci) {
+        if (soundInstance instanceof AcousticSoundInstance acoustic) {
+            boolean registered = instanceToChannel.containsKey(acoustic);
+            AcousticClientManager.INSTANCE.handleSoundEnginePlayResult(acoustic, registered);
+            acoustic$syncUnclampedVolume(acoustic);
         }
     }
 
@@ -84,15 +106,13 @@ public abstract class MixinSoundEngine {
             }
 
             AcousticFadeState fade = entry.getValue();
-            int elapsed = tickCount - fade.startTick();
-            if (elapsed >= fade.durationTicks()) {
+            if (fade.isCompleteAt(tickCount)) {
                 iterator.remove();
                 soundsToStop.add(instance);
                 continue;
             }
 
-            float progress = elapsed / (float) fade.durationTicks();
-            float volume = acoustic$calculateVolume(instance) * (1.0F - progress);
+            float volume = acoustic$calculateVolume(instance) * fade.factorAt(tickCount);
             handle.execute(channel -> channel.setVolume(volume));
         }
 
@@ -103,7 +123,53 @@ public abstract class MixinSoundEngine {
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void acoustic$syncFinishedSounds(boolean paused, CallbackInfo ci) {
-        AcousticClientManager.INSTANCE.syncWithSoundEngine(instanceToChannel.keySet());
+        AcousticClientManager.INSTANCE.syncWithSoundEngine(instanceToChannel.keySet(), paused);
+        if (!paused) {
+            for (SoundInstance instance : instanceToChannel.keySet()) {
+                if (instance instanceof AcousticSoundInstance acoustic) {
+                    acoustic$syncUnclampedVolume(acoustic);
+                }
+            }
+        }
+    }
+
+    @Inject(method = "updateSource", at = @At("HEAD"))
+    private void acoustic$refreshEmitterPositions(Camera camera, CallbackInfo ci) {
+        AcousticClientManager.INSTANCE.refreshEmitterPositions();
+    }
+
+    @Inject(method = "updateSource", at = @At("TAIL"))
+    private void acoustic$syncEmitterChannels(Camera camera, CallbackInfo ci) {
+        for (Map.Entry<SoundInstance, ChannelAccess.ChannelHandle> entry : instanceToChannel.entrySet()) {
+            if (!(entry.getKey() instanceof AcousticSoundInstance acoustic)) {
+                continue;
+            }
+
+            if (acoustic.isStopped() || !acoustic.consumeChannelStateDirty()) {
+                continue;
+            }
+
+            Vec3 position = new Vec3(acoustic.getX(), acoustic.getY(), acoustic.getZ());
+            boolean relative = acoustic.isRelative();
+            boolean linearAttenuation = acoustic.getAttenuation() == SoundInstance.Attenuation.LINEAR;
+            float attenuationDistance = acoustic.getAttenuationDistance();
+
+            entry.getValue().execute(channel -> {
+                channel.setSelfPosition(position);
+                channel.setRelative(relative);
+                if (linearAttenuation) {
+                    channel.linearAttenuation(attenuationDistance);
+                } else {
+                    channel.disableAttenuation();
+                }
+            });
+        }
+    }
+
+    @Inject(method = "stopAll", at = @At("TAIL"))
+    private void acoustic$clearManagedSounds(CallbackInfo ci) {
+        acoustic$musicFades.clear();
+        AcousticClientManager.INSTANCE.handleSoundEngineReset();
     }
 
     @Inject(method = "stop(Lnet/minecraft/client/resources/sounds/SoundInstance;)V", at = @At("HEAD"))
@@ -113,7 +179,7 @@ public abstract class MixinSoundEngine {
 
     @Unique
     private void acoustic$fadeMinecraftMusic(float seconds) {
-        int durationTicks = Math.round(seconds * 20.0F);
+        int durationTicks = acoustic$durationTicks(seconds);
         for (SoundInstance instance : new ArrayList<>(instanceToChannel.keySet())) {
             if (instance instanceof AcousticSoundInstance) {
                 continue;
@@ -121,10 +187,41 @@ public abstract class MixinSoundEngine {
             if (AcousticMinecraftMusic.isMinecraftMusic(instance)) {
                 if (durationTicks <= 0) {
                     stop(instance);
-                } else if (!acoustic$musicFades.containsKey(instance)) {
-                    acoustic$musicFades.put(instance, new AcousticFadeState(tickCount, durationTicks));
+                } else {
+                    AcousticFadeState current = acoustic$musicFades.get(instance);
+                    AcousticFadeState next = current == null
+                        ? new AcousticFadeState(tickCount, durationTicks)
+                        : current.shortenedTo(tickCount, durationTicks);
+                    acoustic$musicFades.put(instance, next);
                 }
             }
+        }
+    }
+
+    @Unique
+    private static int acoustic$durationTicks(float seconds) {
+        if (!Float.isFinite(seconds) || seconds <= 0.0F) {
+            return 0;
+        }
+        float ticks = seconds * 20.0F;
+        if (!Float.isFinite(ticks) || ticks >= Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        return Math.max((int) Math.ceil(ticks), 1);
+    }
+
+    @Unique
+    private void acoustic$syncUnclampedVolume(AcousticSoundInstance instance) {
+        if (instance.isStopped()) {
+            return;
+        }
+        float volume = instance.getVolume();
+        if (volume <= 1.0F) {
+            return;
+        }
+        ChannelAccess.ChannelHandle handle = instanceToChannel.get(instance);
+        if (handle != null) {
+            handle.execute(channel -> channel.setVolume(volume));
         }
     }
 }

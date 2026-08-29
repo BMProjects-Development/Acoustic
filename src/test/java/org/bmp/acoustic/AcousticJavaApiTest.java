@@ -1,6 +1,13 @@
 package org.bmp.acoustic;
 
+import com.mojang.serialization.Codec;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+import org.bmp.acoustic.client.source.AcousticClientEmitters;
+import org.bmp.acoustic.client.source.AcousticEmitterState;
+import org.bmp.acoustic.source.AcousticAttachments;
+import org.bmp.acoustic.source.AcousticEmitterType;
+import org.bmp.acoustic.source.AcousticEmitters;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -10,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class AcousticJavaApiTest {
     private static final ResourceLocation TEST_SOUND = ResourceLocation.fromNamespaceAndPath("acoustic", "test");
+    private static final ResourceLocation TEST_ATTACHMENT =
+        ResourceLocation.fromNamespaceAndPath("acoustic", "test/model/bone");
 
     @Test
     void exposesSoundManagerWithoutKotlinCompanion() {
@@ -35,6 +44,17 @@ class AcousticJavaApiTest {
             .exclusive(false)
             .priority(2)
             .priorityFadeOut(1.0F)
+            .listener()
+            .at(new Vec3(1.0, 2.0, 3.0))
+            .at(2.0, 3.0, 4.0)
+            .attachTo(TEST_ATTACHMENT)
+            .attachTo(AcousticAttachments.named(TEST_ATTACHMENT))
+            .source(AcousticEmitters.custom(
+                new AcousticEmitterType<>(TEST_ATTACHMENT, Codec.STRING),
+                "custom-model"
+            ))
+            .range(48.0F)
+            .sourceTimeout(5.0F)
             .withId("java-api")
             .condition(player -> true)
             .execute();
@@ -55,6 +75,12 @@ class AcousticJavaApiTest {
             .fadeOut(0.5F, false)
             .exclusive()
             .exclusive(false)
+            .listener()
+            .at(new Vec3(1.0, 2.0, 3.0))
+            .at(2.0, 3.0, 4.0)
+            .attachTo(TEST_ATTACHMENT)
+            .attachTo(AcousticAttachments.named(TEST_ATTACHMENT))
+            .range(64.0F)
             .execute();
     }
 
@@ -63,5 +89,18 @@ class AcousticJavaApiTest {
         AcousticApi.stop("java-api", List.of())
             .fadeOut(0.5F)
             .execute();
+    }
+
+    @Test
+    void customClientEmitterTrackerCanUseJavaLambda() {
+        AcousticEmitterType<String> type = new AcousticEmitterType<>(
+            ResourceLocation.fromNamespaceAndPath("acoustic", "java-client-emitter"),
+            Codec.STRING
+        );
+
+        AcousticClientEmitters.register(
+            type,
+            (data, context) -> () -> AcousticEmitterState.Pending.INSTANCE
+        );
     }
 }

@@ -1,8 +1,11 @@
 package org.bmp.acoustic
 
+import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.PacketDistributor
+import org.bmp.acoustic.source.AcousticEmitter
+import org.bmp.acoustic.source.AcousticEmitters
 import java.util.function.Predicate
 import java.util.UUID
 import kotlin.jvm.JvmName
@@ -39,25 +42,25 @@ class AcousticSoundManager {
         SoundBuilder(sound, players.toList())
 
     fun play(sound: ResourceLocation, players: List<ServerPlayer>): SoundBuilder =
-        SoundBuilder(sound, players)
+        SoundBuilder(sound, players.toList())
 
     fun stop(instanceId: String, vararg players: ServerPlayer): StopBuilder =
         StopBuilder(instanceId, players.toList())
 
     fun stop(instanceId: String, players: List<ServerPlayer>): StopBuilder =
-        StopBuilder(instanceId, players)
+        StopBuilder(instanceId, players.toList())
 
     fun update(instanceId: String, vararg players: ServerPlayer): UpdateBuilder =
         UpdateBuilder(instanceId, players.toList())
 
     fun update(instanceId: String, players: List<ServerPlayer>): UpdateBuilder =
-        UpdateBuilder(instanceId, players)
+        UpdateBuilder(instanceId, players.toList())
 }
 
 class SoundBuilder(
     val sound: ResourceLocation,
     val players: List<ServerPlayer>,
-) {
+) : AcousticSourceBuilder<SoundBuilder>() {
     /** 0 = infinite, 1 = once (default), N = exactly N times. */
     var loopCount: Int = 1
         private set
@@ -84,8 +87,25 @@ class SoundBuilder(
         private set
     var priorityFadeOut: Float = 1f
         private set
+    var emitter: AcousticEmitter<*> = AcousticEmitters.listener()
+        private set
+    var range: Float = DEFAULT_SOUND_RANGE
+        private set
+    var sourceResolveTimeout: Float = DEFAULT_SOURCE_TIMEOUT
+        private set
     var instanceId: String = UUID.randomUUID().toString()
         private set
+
+    override val sourceBuilder: SoundBuilder
+        get() = this
+
+    override fun assignEmitter(value: AcousticEmitter<*>) {
+        emitter = value
+    }
+
+    override fun assignRange(value: Float) {
+        range = value
+    }
 
     private var condition: ((ServerPlayer) -> Boolean)? = null
 
@@ -151,6 +171,14 @@ class SoundBuilder(
     /** Fade-out duration for music displaced by this sound's priority. */
     fun priorityFadeOut(seconds: Float) = apply { priorityFadeOut = nonNegativeSeconds(seconds) }
 
+    /**
+     * Maximum time to wait for an initially unavailable source. A value of zero
+     * waits indefinitely. This timeout does not interrupt an already playing sound.
+     */
+    fun sourceTimeout(seconds: Float) = apply {
+        sourceResolveTimeout = emitterResolveTimeout(seconds)
+    }
+
     /** Set a custom ID for stopping this sound later. */
     fun withId(id: String) = apply { instanceId = id }
 
@@ -183,8 +211,12 @@ class SoundBuilder(
             "endOffset must be greater than startOffset or negative for EOF"
         }
 
-        val targets = condition?.let { players.filter(it) } ?: players
+        val uniquePlayers = players.distinctBy(ServerPlayer::getUUID)
+        val targets = condition?.let { uniquePlayers.filter(it) } ?: uniquePlayers
         if (targets.isEmpty()) return instanceId
+
+        val serializationOps = targets.first().registryAccess()
+            .createSerializationContext(NbtOps.INSTANCE)
 
         val payload = PlayAcousticSoundPayload(
             instanceId = instanceId,
@@ -201,6 +233,9 @@ class SoundBuilder(
             priorityFadeOut = priorityFadeOut,
             repeatFadeInOnLoop = fadeInRepeatsOnLoop,
             repeatFadeOutOnLoop = fadeOutRepeatsOnLoop,
+            emitter = emitter.serialize(serializationOps),
+            range = range,
+            sourceTimeout = sourceResolveTimeout,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)
@@ -220,7 +255,7 @@ class StopBuilder(
 
     fun execute() {
         val payload = StopAcousticSoundPayload(instanceId, fadeOut)
-        for (player in players) {
+        for (player in players.distinctBy(ServerPlayer::getUUID)) {
             PacketDistributor.sendToPlayer(player, payload)
         }
     }
@@ -229,7 +264,7 @@ class StopBuilder(
 class UpdateBuilder(
     val instanceId: String,
     val players: List<ServerPlayer>,
-) {
+) : AcousticSourceBuilder<UpdateBuilder>() {
     var loopCount: Int? = null
         private set
     var startOffset: Float? = null
@@ -254,6 +289,21 @@ class UpdateBuilder(
         private set
     var priorityFadeOut: Float? = null
         private set
+    var emitter: AcousticEmitter<*>? = null
+        private set
+    var range: Float? = null
+        private set
+
+    override val sourceBuilder: UpdateBuilder
+        get() = this
+
+    override fun assignEmitter(value: AcousticEmitter<*>) {
+        emitter = value
+    }
+
+    override fun assignRange(value: Float) {
+        range = value
+    }
 
     /** Loop forever (loopCount = 0). */
     fun loop() = apply { loopCount = 0 }
@@ -337,6 +387,11 @@ class UpdateBuilder(
         require(start == null || end == null || end !in 0f..start) {
             "endOffset must be greater than startOffset or negative for EOF"
         }
+        val targets = players.distinctBy(ServerPlayer::getUUID)
+        if (targets.isEmpty()) return
+
+        val serializationOps = targets.first().registryAccess()
+            .createSerializationContext(NbtOps.INSTANCE)
 
         val payload = UpdateAcousticSoundPayload(
             instanceId = instanceId,
@@ -352,8 +407,10 @@ class UpdateBuilder(
             priorityFadeOut = priorityFadeOut,
             repeatFadeInOnLoop = fadeInRepeatsOnLoop,
             repeatFadeOutOnLoop = fadeOutRepeatsOnLoop,
+            emitter = emitter?.serialize(serializationOps),
+            range = range,
         )
-        for (player in players) {
+        for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)
         }
     }
