@@ -24,6 +24,11 @@ import kotlin.jvm.JvmStatic
 
 private val LOGGER = LogUtils.getLogger()
 
+/** Factory for emitters that can run before the client enters a world. */
+fun interface AcousticIndependentEmitterFactory<T : Any> {
+    fun create(data: T): AcousticEmitterTracker
+}
+
 /** Client registry that binds serializable emitter types to runtime trackers. */
 object AcousticClientEmitters {
     private val registrations = ConcurrentHashMap<ResourceLocation, EmitterRegistration>()
@@ -37,33 +42,48 @@ object AcousticClientEmitters {
         type: AcousticEmitterType<T>,
         factory: AcousticEmitterFactory<T>,
     ) {
-        val registration = TypedEmitterRegistration(type, factory)
-        require(registrations.putIfAbsent(type.id, registration) == null) {
-            "Acoustic emitter type ${type.id} is already registered on the client"
+        registerType(type.id) { encoded ->
+            val minecraft = Minecraft.getInstance()
+            val level = minecraft?.level
+            if (level == null) {
+                LOGGER.warn("Cannot create acoustic emitter {} without a client level", type.id)
+                null
+            } else {
+                val ops = level.registryAccess().createSerializationContext(NbtOps.INSTANCE)
+                val context = AcousticEmitterContext(minecraft, level)
+                createTracker(type, encoded, ops) { factory.create(it, context) }
+            }
+        }
+    }
+
+    /** Registers an emitter whose codec and tracker need no client level or registries. */
+    @JvmStatic
+    fun <T : Any> registerIndependent(
+        type: AcousticEmitterType<T>,
+        factory: AcousticIndependentEmitterFactory<T>,
+    ) {
+        registerType(type.id) { encoded ->
+            createTracker(type, encoded, NbtOps.INSTANCE, factory::create)
+        }
+    }
+
+    private fun registerType(id: ResourceLocation, registration: EmitterRegistration) {
+        require(registrations.putIfAbsent(id, registration) == null) {
+            "Acoustic emitter type $id is already registered on the client"
         }
     }
 
     internal fun create(serialized: SerializedAcousticEmitter): AcousticEmitterTracker? {
-        val minecraft = Minecraft.getInstance()
-        val level = minecraft.level
-        if (level == null) {
-            LOGGER.warn("Cannot create acoustic emitter {} without a client level", serialized.typeId)
-            return null
-        }
-
         val registration = registrations[serialized.typeId]
         if (registration == null) {
             LOGGER.warn("No client tracker is registered for acoustic emitter {}", serialized.typeId)
             return null
         }
-
-        val ops = level.registryAccess().createSerializationContext(NbtOps.INSTANCE)
-        val context = AcousticEmitterContext(minecraft, level)
-        return registration.create(serialized.encodedData(), ops, context)
+        return registration.create(serialized.encodedData())
     }
 
     private fun registerBuiltIns() {
-        register(AcousticEmitters.LISTENER_TYPE) { _: ListenerEmitterData, _ ->
+        registerIndependent(AcousticEmitters.LISTENER_TYPE) { _: ListenerEmitterData ->
             ConstantEmitterTracker(AcousticEmitterState.Relative)
         }
         register(AcousticEmitters.POSITION_TYPE) { data: PositionEmitterData, _ ->
@@ -95,40 +115,30 @@ object AcousticClientEmitters {
     }
 }
 
-private interface EmitterRegistration {
-    fun create(
-        encodedData: Tag,
-        ops: DynamicOps<Tag>,
-        context: AcousticEmitterContext,
-    ): AcousticEmitterTracker?
+private fun interface EmitterRegistration {
+    fun create(encodedData: Tag): AcousticEmitterTracker?
 }
 
-private class TypedEmitterRegistration<T : Any>(
-    private val type: AcousticEmitterType<T>,
-    private val factory: AcousticEmitterFactory<T>,
-) : EmitterRegistration {
-    override fun create(
-        encodedData: Tag,
-        ops: DynamicOps<Tag>,
-        context: AcousticEmitterContext,
-    ): AcousticEmitterTracker? {
-        val data = type.codec.parse(ops, encodedData)
-            .resultOrPartial { error ->
-                LOGGER.error("Failed to decode acoustic emitter {}: {}", type.id, error)
-            }
-            .orElse(null)
-            ?: return null
-
-        return runCatching {
-            requireNotNull(factory.create(data, context)) {
-                "Acoustic emitter factory ${type.id} returned null"
-            }
+private fun <T : Any> createTracker(
+    type: AcousticEmitterType<T>,
+    encodedData: Tag,
+    ops: DynamicOps<Tag>,
+    factory: (T) -> AcousticEmitterTracker,
+): AcousticEmitterTracker? {
+    val data = type.codec.parse(ops, encodedData)
+        .resultOrPartial { error ->
+            LOGGER.error("Failed to decode acoustic emitter {}: {}", type.id, error)
         }
-            .onFailure { error ->
-                LOGGER.error("Failed to create tracker for acoustic emitter {}", type.id, error)
-            }
-            .getOrNull()
+        .orElse(null)
+        ?: return null
+
+    return runCatching {
+        requireNotNull(factory(data)) { "Acoustic emitter factory ${type.id} returned null" }
     }
+        .onFailure { error ->
+            LOGGER.error("Failed to create tracker for acoustic emitter {}", type.id, error)
+        }
+        .getOrNull()
 }
 
 private class ConstantEmitterTracker(

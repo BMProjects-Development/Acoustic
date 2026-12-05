@@ -3,6 +3,7 @@ package org.bmp.acoustic
 import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.sounds.SoundSource
 import net.neoforged.neoforge.network.PacketDistributor
 import org.bmp.acoustic.source.AcousticEmitter
 import org.bmp.acoustic.source.AcousticEmitters
@@ -71,6 +72,8 @@ class SoundBuilder(
         private set
     var volume: Float = 1f
         private set
+    var category: SoundSource = SoundSource.MASTER
+        private set
     var pitch: Float = 1f
         private set
     var fadeIn: Float = 0f
@@ -130,6 +133,9 @@ class SoundBuilder(
     fun end(seconds: Float) = apply { endOffset = endOffsetSeconds(seconds) }
 
     fun volume(v: Float) = apply { volume = unitVolume(v) }
+
+    /** Use the chosen Minecraft sound slider for this playback. */
+    fun category(value: SoundSource) = apply { category = value }
     fun pitch(p: Float) = apply { pitch = playbackPitch(p) }
 
     /** Fade volume from 0 to the target value over [seconds] seconds. */
@@ -236,6 +242,7 @@ class SoundBuilder(
             emitter = emitter.serialize(serializationOps),
             range = range,
             sourceTimeout = sourceResolveTimeout,
+            category = category,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)

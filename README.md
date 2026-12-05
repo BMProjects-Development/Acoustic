@@ -104,6 +104,7 @@ AcousticApi.stop(instanceId, player)
 
 ## Playback Controls
 
+- `category(SoundSource.PLAYERS)` selects the Minecraft mixer category for a sound. The default is `MASTER`.
 - `loop()` repeats forever.
 - `loop(1)` plays once.
 - `loop(N)` plays exactly `N` times.
@@ -117,6 +118,10 @@ AcousticApi.stop(instanceId, player)
   music until it ends or is stopped.
 - `priority(value)` lets higher-priority Acoustic tracks fade out lower-priority
   managed tracks.
+
+## Client Playback
+
+The built-in listener emitter works in menus. For a custom emitter with a registry-independent codec, register a tracker factory with `AcousticClientEmitters.registerIndependent(type, factory)`. Use `AcousticEmitters.serialize(emitter)` to pass the emitter to a local `PlayAcousticSoundPayload` and choose its mixer via `category`.
 
 ## Positional Sources
 

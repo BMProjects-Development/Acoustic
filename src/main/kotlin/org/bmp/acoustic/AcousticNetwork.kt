@@ -5,6 +5,7 @@ import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundSource
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
@@ -13,7 +14,7 @@ import org.bmp.acoustic.source.AcousticEmitters
 import org.bmp.acoustic.source.SerializedAcousticEmitter
 import kotlin.jvm.JvmStatic
 
-private const val NETWORK_VERSION = "2"
+private const val NETWORK_VERSION = "3"
 
 /**
  * @param instanceId unique ID used to stop this specific playback instance
@@ -26,6 +27,7 @@ private const val NETWORK_VERSION = "2"
  * @param exclusive when true, this sound blocks other Acoustic managed sounds until it ends
  * @param priority music arbitration priority; vanilla music has priority 0
  * @param priorityFadeOut fade-out duration in seconds for displaced music
+ * @param category the Minecraft mixer category for this playback
  */
 data class PlayAcousticSoundPayload(
     val instanceId: String,
@@ -45,6 +47,7 @@ data class PlayAcousticSoundPayload(
     val emitter: SerializedAcousticEmitter = AcousticEmitters.listener().serialize(NbtOps.INSTANCE),
     val range: Float = DEFAULT_SOUND_RANGE,
     val sourceTimeout: Float = DEFAULT_SOURCE_TIMEOUT,
+    val category: SoundSource = SoundSource.MASTER,
 ) : CustomPacketPayload {
 
     companion object {
@@ -71,6 +74,7 @@ data class PlayAcousticSoundPayload(
                     emitter = buf.readSerializedEmitter(),
                     range = buf.readFloat(),
                     sourceTimeout = buf.readFloat(),
+                    category = buf.readEnum(SoundSource::class.java),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: PlayAcousticSoundPayload) {
@@ -91,6 +95,7 @@ data class PlayAcousticSoundPayload(
                     buf.writeSerializedEmitter(v.emitter)
                     buf.writeFloat(v.range)
                     buf.writeFloat(v.sourceTimeout)
+                    buf.writeEnum(v.category)
                 }
             }
     }

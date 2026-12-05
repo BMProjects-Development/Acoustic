@@ -6,6 +6,7 @@ import net.minecraft.nbt.NbtOps
 import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundSource
 import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.network.connection.ConnectionType
 import org.bmp.acoustic.source.AcousticEmitters
@@ -42,6 +43,7 @@ class AcousticNetworkCodecTest {
         assertEquals(ListenerEmitterData, emitterData)
         assertEquals(31f, decoded.range)
         assertEquals(0.025f, decoded.sourceTimeout)
+        assertEquals(SoundSource.MASTER, decoded.category)
     }
 
     @Test
@@ -63,6 +65,7 @@ class AcousticNetworkCodecTest {
             emitter = emitter,
             range = 48f,
             sourceTimeout = 7f,
+            category = SoundSource.PLAYERS,
         )
 
         val decoded = roundTrip(payload, PlayAcousticSoundPayload.CODEC)
@@ -74,6 +77,7 @@ class AcousticNetworkCodecTest {
         assertEquals(Vec3(1.0, 2.0, 3.0), emitterData.position)
         assertEquals(48f, decoded.range)
         assertEquals(7f, decoded.sourceTimeout)
+        assertEquals(SoundSource.PLAYERS, decoded.category)
     }
 
     @Test

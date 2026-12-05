@@ -104,6 +104,7 @@ AcousticApi.stop(instanceId, player)
 
 ## Управление воспроизведением
 
+- `category(SoundSource.PLAYERS)` выбирает категорию громкости Minecraft. По умолчанию используется `MASTER`.
 - `loop()` повторяет бесконечно.
 - `loop(1)` воспроизводит один раз.
 - `loop(N)` воспроизводит ровно `N` раз.
@@ -118,6 +119,10 @@ AcousticApi.stop(instanceId, player)
   music до завершения или остановки звука.
 - `priority(value)` позволяет Acoustic-трекам с большим приоритетом вытеснять
   управляемые треки с меньшим приоритетом.
+
+## Воспроизведение на клиенте
+
+Встроенный эмиттер слушателя доступен в меню. Если кодек своего эмиттера не обращается к игровым реестрам, зарегистрируйте фабрику через `AcousticClientEmitters.registerIndependent(type, factory)`. `AcousticEmitters.serialize(emitter)` подготавливает эмиттер для локального `PlayAcousticSoundPayload`. Категория громкости задаётся полем `category`.
 
 ## Позиционные источники
 

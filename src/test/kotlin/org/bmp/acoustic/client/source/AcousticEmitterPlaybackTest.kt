@@ -1,12 +1,31 @@
 package org.bmp.acoustic.client.source
 
+import com.mojang.serialization.Codec
+import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.phys.Vec3
+import org.bmp.acoustic.source.AcousticEmitterType
+import org.bmp.acoustic.source.AcousticEmitters
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AcousticEmitterPlaybackTest {
+    @Test
+    fun `listener and custom independent sources work without a client level`() {
+        val listener = AcousticEmitters.serialize(AcousticEmitters.listener())
+        assertEquals(AcousticEmitterState.Relative, AcousticClientEmitters.create(listener)?.sample())
+
+        val type = AcousticEmitterType(ResourceLocation.fromNamespaceAndPath("test", "menu"), Codec.STRING)
+        AcousticClientEmitters.registerIndependent(type) { value ->
+            AcousticEmitterTracker {
+                if (value == "menu-track") AcousticEmitterState.Relative else AcousticEmitterState.Removed
+            }
+        }
+        val emitter = AcousticEmitters.serialize(type.emitter("menu-track"))
+        assertEquals(AcousticEmitterState.Relative, AcousticClientEmitters.create(emitter)?.sample())
+    }
+
     @Test
     fun `switching from positional to listener clears the relative offset`() {
         val stateMachine = AcousticEmitterStateMachine()

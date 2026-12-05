@@ -9,7 +9,6 @@ import net.minecraft.client.sounds.SoundBufferLibrary
 import net.minecraft.client.sounds.SoundManager
 import net.minecraft.client.sounds.WeighedSoundEvents
 import net.minecraft.sounds.SoundEvent
-import net.minecraft.sounds.SoundSource
 import net.minecraft.util.valueproviders.ConstantFloat
 import org.bmp.acoustic.AcousticPlaybackSettings
 import org.bmp.acoustic.PlayAcousticSoundPayload
@@ -37,7 +36,7 @@ class AcousticSoundInstance(
     initialEmitterTracker: AcousticEmitterTracker,
 ) : AcousticSoundBase(
     SoundEvent.createVariableRangeEvent(payload.location),
-    SoundSource.MASTER,
+    payload.category,
     SoundInstance.createUnseededRandom(),
 ) {
     val instanceId get() = payload.instanceId

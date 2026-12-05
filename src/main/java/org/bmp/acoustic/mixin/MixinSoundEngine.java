@@ -6,6 +6,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.ChannelAccess;
 import net.minecraft.client.sounds.SoundEngine;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
 import org.bmp.acoustic.client.AcousticClientManager;
 import org.bmp.acoustic.client.AcousticFadeState;
@@ -43,6 +44,9 @@ public abstract class MixinSoundEngine {
 
     @Invoker("calculateVolume")
     protected abstract float acoustic$calculateVolume(SoundInstance soundInstance);
+
+    @Invoker("getVolume")
+    protected abstract float acoustic$categoryVolume(SoundSource category);
 
     @WrapOperation(
         method = "play",
@@ -221,7 +225,8 @@ public abstract class MixinSoundEngine {
         }
         ChannelAccess.ChannelHandle handle = instanceToChannel.get(instance);
         if (handle != null) {
-            handle.execute(channel -> channel.setVolume(volume));
+            float gain = volume * acoustic$categoryVolume(instance.getSource());
+            handle.execute(channel -> channel.setVolume(gain));
         }
     }
 }

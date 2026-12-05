@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec
 import com.mojang.serialization.DataResult
 import com.mojang.serialization.codecs.RecordCodecBuilder
 import net.minecraft.core.UUIDUtil
+import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityAttachment
@@ -58,6 +59,10 @@ object AcousticEmitters {
         acousticId("named_attachment"),
         ResourceLocation.CODEC.xmap(::NamedAttachmentEmitterData, NamedAttachmentEmitterData::id),
     )
+
+    /** Serializes a registry-independent emitter for direct client playback. */
+    @JvmStatic
+    fun serialize(emitter: AcousticEmitter<*>): SerializedAcousticEmitter = emitter.serialize(NbtOps.INSTANCE)
 
     @JvmStatic
     fun listener(): AcousticEmitter<*> = LISTENER_TYPE.emitter(ListenerEmitterData)
