@@ -1,6 +1,7 @@
 package org.bmp.acoustic.client
 
 import net.minecraft.client.sounds.AudioStream
+import org.bmp.acoustic.AcousticEffects
 import org.bmp.acoustic.AcousticPlaybackSettings
 import org.lwjgl.stb.STBVorbis
 import org.lwjgl.stb.STBVorbisInfo
@@ -12,15 +13,23 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import javax.sound.sampled.AudioFormat
 
-class OpenALAcousticStream(
+private val EMPTY_BUFFER = ByteBuffer.allocateDirect(0)
+
+class OpenALAcousticStream internal constructor(
     inputStream: InputStream,
-    private val instance: AcousticSoundInstance,
+    initialSettings: AcousticPlaybackSettings,
+    private val spatialize: Boolean = false,
+    val metadata: AcousticStreamMetadata? = null,
 ) : AudioStream {
+    constructor(inputStream: InputStream, instance: AcousticSoundInstance) :
+        this(inputStream, instance.playbackSnapshot(), instance.isSpatialStream,
+            AcousticStreamMetadata(instance.source, instance.soundId))
 
     private var handle: Long = 0L
     private lateinit var format: AudioFormat
     private var sampleRate: Int = 0
     private var channels: Int = 0
+    private var fileChannels: Int = 0
     private var fileBuffer: ByteBuffer? = null
     private var isClosed = false
     private val playbackLock = Any()
@@ -28,45 +37,39 @@ class OpenALAcousticStream(
     private var timeline: AcousticPlaybackTimeline? = null
     private var loopState: AcousticLoopState? = null
     private var decodedEndReached = false
+    // Vorbis may have decoded part of a frame ahead of the samples returned to us.
+    private var nextSample = 0
+    private var preset = AcousticEffects.NONE
+    private lateinit var processor: AcousticEffectProcessor
 
     init {
         try {
             val bytes = inputStream.use(InputStream::readBytes)
 
-            fileBuffer = MemoryUtil.memAlloc(bytes.size).apply {
+            val encoded = MemoryUtil.memAlloc(bytes.size).apply {
                 put(bytes)
                 flip()
             }
+            fileBuffer = encoded
 
             MemoryStack.stackPush().use { stack ->
                 val error = stack.mallocInt(1)
-                handle = STBVorbis.stb_vorbis_open_memory(fileBuffer!!, error, null)
+                handle = STBVorbis.stb_vorbis_open_memory(encoded, error, null)
                 check(handle != 0L) { "STB vorbis open failed, error=${error[0]}" }
 
                 val info = STBVorbisInfo.malloc(stack)
                 STBVorbis.stb_vorbis_get_info(handle, info)
-                channels = info.channels()
+                fileChannels = info.channels()
                 sampleRate = info.sample_rate()
+                require(fileChannels in 1..2 && sampleRate in 1..384000) {
+                    "Unsupported OGG format: $fileChannels channels, $sampleRate Hz"
+                }
+                channels = if (spatialize) 1 else fileChannels
+                processor = AcousticEffectProcessor(sampleRate, channels, preset)
                 format = AudioFormat(sampleRate.toFloat(), 16, channels, true, false)
             }
 
-            timeline = AcousticPlaybackTimeline(
-                sampleRate = sampleRate,
-                totalSamples = STBVorbis.stb_vorbis_stream_length_in_samples(handle),
-                startSeconds = instance.startOffset,
-                endSeconds = instance.endOffset,
-                fadeInSeconds = instance.fadeInSeconds,
-                fadeOutSeconds = instance.fadeOutSeconds,
-                repeatFadeInOnLoop = instance.repeatFadeInOnLoop,
-                repeatFadeOutOnLoop = instance.repeatFadeOutOnLoop,
-            )
-            loopState = AcousticLoopState(instance.loopCount)
-
-            if (timeline?.segmentLengthSamples == 0) {
-                markDecodedEnd()
-            } else {
-                check(seekToStart()) { "STB vorbis seek to playback start failed" }
-            }
+            updatePlaybackSettings(initialSettings)
         } catch (e: Exception) {
             releaseNativeResources()
             isClosed = true
@@ -116,75 +119,82 @@ class OpenALAcousticStream(
                 return
             }
 
-            decodedEndReached = false
-
-            val currentSample = STBVorbis.stb_vorbis_get_sample_offset(handle)
-            if (currentSample !in nextTimeline.segmentStartSample until nextTimeline.segmentEndSample) {
-                if (!seekToStart()) markDecodedEnd()
+            if (currentLoopState == null) {
+                check(seekToStart()) { "STB vorbis seek to playback start failed" }
+                decodedEndReached = false
+            } else if (nextSample !in nextTimeline.segmentStartSample until nextTimeline.segmentEndSample) {
+                if (!restartLoopCount && nextSample == nextTimeline.segmentEndSample) return
+                decodedEndReached = !seekToStart()
+            } else {
+                decodedEndReached = false
             }
         }
     }
 
-    override fun read(size: Int): ByteBuffer {
-        return synchronized(playbackLock) {
-            val result = MemoryUtil.memAlloc(size).order(ByteOrder.LITTLE_ENDIAN)
-            val playbackTimeline = timeline
-
-            if (isClosed || handle == 0L || decodedEndReached ||
-                playbackTimeline == null || playbackTimeline.segmentLengthSamples <= 0
-            ) {
-                markDecodedEnd()
-                result.limit(0)
-                result
-            } else {
-                var bytesWritten = 0
-                var retriedAfterEmptyDecode = false
-
-                while (bytesWritten < size && !decodedEndReached) {
-                    val currentSample = STBVorbis.stb_vorbis_get_sample_offset(handle)
-                    var maxSamples = (size - bytesWritten) / (Short.SIZE_BYTES * channels)
-                    if (maxSamples <= 0) break
-
-                    val remaining = playbackTimeline.segmentEndSample - currentSample
-                    if (remaining <= 0) {
-                        if (tryLoop()) continue
-
-                        markDecodedEnd()
-                        break
-                    }
-                    maxSamples = minOf(maxSamples, remaining)
-
-                    val tempShorts = MemoryUtil.memAllocShort(maxSamples * channels)
-                    try {
-                        val samplesRead = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, channels, tempShorts)
-
-                        if (samplesRead <= 0) {
-                            if (!retriedAfterEmptyDecode && tryLoop()) {
-                                retriedAfterEmptyDecode = true
-                                continue
-                            }
-
-                            markDecodedEnd()
-                            break
-                        }
-
-                        retriedAfterEmptyDecode = false
-                        val shortsCount = samplesRead * channels
-                        tempShorts.limit(shortsCount)
-                        applyPlaybackEnvelope(tempShorts, playbackTimeline, currentSample, samplesRead)
-                        result.position(bytesWritten)
-                        result.asShortBuffer().put(tempShorts)
-                        bytesWritten += shortsCount * Short.SIZE_BYTES
-                    } finally {
-                        MemoryUtil.memFree(tempShorts)
-                    }
-                }
-
-                result.position(0)
-                result.limit(bytesWritten)
-                result
+    internal fun updateProcessing(effects: AcousticEffects, seekSeconds: Float?) {
+        synchronized(playbackLock) {
+            if (isClosed || handle == 0L) return
+            if (effects != preset || seekSeconds != null) {
+                preset = effects
+                processor = AcousticEffectProcessor(sampleRate, channels, preset)
             }
+            if (seekSeconds == null) return
+            val current = timeline ?: return
+            decodedEndReached = current.segmentLengthSamples == 0 || !seek(current.seekSample(seekSeconds))
         }
+    }
+
+    override fun read(size: Int): ByteBuffer = synchronized(playbackLock) {
+        val playbackTimeline = timeline
+        if (isClosed || handle == 0L || decodedEndReached ||
+            playbackTimeline == null || playbackTimeline.segmentLengthSamples <= 0
+        ) return@synchronized EMPTY_BUFFER.duplicate()
+
+        // Minecraft queues four buffers. Limit lookahead to roughly half a second at pitch 1.
+        val frameBytes = Short.SIZE_BYTES * channels
+        val frames = minOf(size / frameBytes, (sampleRate / 8).coerceAtLeast(1))
+        if (frames <= 0) return@synchronized EMPTY_BUFFER.duplicate()
+
+        // SoundBuffer drops the ByteBuffer reference after upload without calling memFree.
+        val result = ByteBuffer.allocateDirect(frames * fileChannels * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val output = result.asShortBuffer()
+        var written = 0
+        var retriedAfterEmptyDecode = false
+        while (written < frames && !decodedEndReached) {
+            val remaining = playbackTimeline.segmentEndSample - nextSample
+            if (remaining <= 0) {
+                if (tryLoop()) continue
+                markDecodedEnd()
+                break
+            }
+
+            val count = minOf(frames - written, remaining)
+            output.position(written * channels)
+            val samples = output.slice().limit(count * fileChannels)
+            val read = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, fileChannels, samples)
+            if (read <= 0) {
+                if (!retriedAfterEmptyDecode && tryLoop()) {
+                    retriedAfterEmptyDecode = true
+                    continue
+                }
+                markDecodedEnd()
+                break
+            }
+
+            retriedAfterEmptyDecode = false
+            // Compact L/R frames in place before effects. Summing in Int avoids PCM16 overflow.
+            if (fileChannels == 2 && channels == 1) {
+                for (i in 0 until read) {
+                    samples.put(i, ((samples[i * 2] + samples[i * 2 + 1]) / 2).toShort())
+                }
+            }
+            samples.limit(read * channels)
+            processor.process(samples)
+            applyPlaybackEnvelope(samples, playbackTimeline, nextSample, read)
+            nextSample += read
+            written += read
+        }
+        result.limit(written * frameBytes)
     }
 
     private fun tryLoop(): Boolean {
@@ -196,7 +206,13 @@ class OpenALAcousticStream(
     }
 
     private fun seekToStart(): Boolean =
-        STBVorbis.stb_vorbis_seek(handle, timeline?.segmentStartSample ?: 0)
+        seek(timeline?.segmentStartSample ?: 0)
+
+    private fun seek(sample: Int): Boolean {
+        if (!STBVorbis.stb_vorbis_seek(handle, sample)) return false
+        nextSample = sample
+        return true
+    }
 
     private fun applyPlaybackEnvelope(
         samples: ShortBuffer,
@@ -207,6 +223,7 @@ class OpenALAcousticStream(
         val loop = loopState
         val segmentIndex = loop?.segmentIndex ?: 0
         val isFinalSegment = loop?.isFinalSegment ?: true
+        if (playbackTimeline.fadeInSamples == 0 && playbackTimeline.fadeOutSamples == 0) return
         for (sampleIndex in 0 until samplesRead) {
             val factor = playbackTimeline.volumeFactor(
                 sample = firstSample + sampleIndex,

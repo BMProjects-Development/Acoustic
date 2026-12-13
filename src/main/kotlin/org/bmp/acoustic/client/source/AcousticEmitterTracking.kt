@@ -6,9 +6,8 @@ import net.minecraft.world.phys.Vec3
 
 /**
  * World-space transform reported by a positional emitter. [position] controls
- * the current point source. [velocity] and [forward] are retained for custom
- * integrations and future directional/Doppler processing; Acoustic does not
- * currently apply them to OpenAL.
+ * the current point source. 3D sources use [velocity] in blocks per tick for
+ * Doppler and [forward] as the axis of a directional cone.
  */
 data class AcousticEmitterTransform(
     val position: Vec3,

@@ -39,6 +39,12 @@ import kotlin.jvm.JvmSynthetic
  * ```
  */
 class AcousticSoundManager {
+    fun play3D(sound: ResourceLocation, source: AcousticSource3D, vararg players: ServerPlayer) =
+        play(sound, *players).source3D(source)
+
+    fun play3D(sound: ResourceLocation, source: AcousticSource3D, players: List<ServerPlayer>) =
+        play(sound, players).source3D(source)
+
     fun play(sound: ResourceLocation, vararg players: ServerPlayer): SoundBuilder =
         SoundBuilder(sound, players.toList())
 
@@ -56,6 +62,18 @@ class AcousticSoundManager {
 
     fun update(instanceId: String, players: List<ServerPlayer>): UpdateBuilder =
         UpdateBuilder(instanceId, players.toList())
+
+    fun updateGroup(group: ResourceLocation, vararg players: ServerPlayer) =
+        updateGroup(group, players.toList())
+
+    fun updateGroup(group: ResourceLocation, players: List<ServerPlayer>) =
+        UpdateBuilder(group.toString(), players.toList(), targetGroup = true)
+
+    fun stopGroup(group: ResourceLocation, vararg players: ServerPlayer) =
+        stopGroup(group, players.toList())
+
+    fun stopGroup(group: ResourceLocation, players: List<ServerPlayer>) =
+        StopBuilder(group.toString(), players.toList(), targetGroup = true)
 }
 
 class SoundBuilder(
@@ -98,12 +116,34 @@ class SoundBuilder(
         private set
     var instanceId: String = UUID.randomUUID().toString()
         private set
+    var effects = AcousticEffects.NONE
+        private set
+    var group: ResourceLocation? = null
+        private set
+    var startAtTick: Long? = null
+        private set
+    var spatial: AcousticSpatialSettings? = null
+        private set
+
+    fun source3D(source: AcousticSource3D) = apply {
+        emitter = source.emitter
+        range = source.range
+        spatial = source.spatial
+    }
+
+    fun effects(value: AcousticEffects) = apply { effects = value.normalized() }
+
+    fun group(id: ResourceLocation) = apply { group = id }
+
+    /** Earliest client level game time to start. Late packets start immediately. */
+    fun startAt(gameTime: Long) = apply { startAtTick = gameTime.coerceAtLeast(0L) }
 
     override val sourceBuilder: SoundBuilder
         get() = this
 
     override fun assignEmitter(value: AcousticEmitter<*>) {
         emitter = value
+        spatial = null
     }
 
     override fun assignRange(value: Float) {
@@ -243,6 +283,10 @@ class SoundBuilder(
             range = range,
             sourceTimeout = sourceResolveTimeout,
             category = category,
+            effects = effects,
+            group = group,
+            startAtTick = startAtTick,
+            spatial = spatial,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)
@@ -251,27 +295,53 @@ class SoundBuilder(
     }
 }
 
-class StopBuilder(
+class StopBuilder @JvmOverloads constructor(
     val instanceId: String,
     val players: List<ServerPlayer>,
+    private val targetGroup: Boolean = false,
 ) {
+    private var condition: Predicate<ServerPlayer>? = null
+    fun condition(predicate: Predicate<ServerPlayer>) = apply { condition = predicate }
+
     var fadeOut: Float = 0f
         private set
 
     fun fadeOut(seconds: Float) = apply { fadeOut = nonNegativeSeconds(seconds) }
 
     fun execute() {
-        val payload = StopAcousticSoundPayload(instanceId, fadeOut)
+        val payload = StopAcousticSoundPayload(instanceId, fadeOut, targetGroup)
         for (player in players.distinctBy(ServerPlayer::getUUID)) {
+            if (condition?.test(player) == false) continue
             PacketDistributor.sendToPlayer(player, payload)
         }
     }
 }
 
-class UpdateBuilder(
+class UpdateBuilder @JvmOverloads constructor(
     val instanceId: String,
     val players: List<ServerPlayer>,
+    private val targetGroup: Boolean = false,
 ) : AcousticSourceBuilder<UpdateBuilder>() {
+    private var condition: Predicate<ServerPlayer>? = null
+    var effects: AcousticEffects? = null
+        private set
+    var paused: Boolean? = null
+        private set
+    var seekSeconds: Float? = null
+        private set
+
+    fun condition(predicate: Predicate<ServerPlayer>) = apply { condition = predicate }
+
+    /** Replace the entire effect preset. Omit to keep the current effects. */
+    fun effects(value: AcousticEffects) = apply { effects = value.normalized() }
+    fun clearEffects() = effects(AcousticEffects.NONE)
+    fun pause() = apply { paused = true }
+    fun resume() = apply { paused = false }
+
+    /** File time in seconds, clamped to the active segment. Loop bounds stay unchanged. */
+    fun seek(seconds: Float) = apply { seekSeconds = nonNegativeSeconds(seconds) }
+    fun rewind() = seek(0f)
+
     var loopCount: Int? = null
         private set
     var startOffset: Float? = null
@@ -394,7 +464,7 @@ class UpdateBuilder(
         require(start == null || end == null || end !in 0f..start) {
             "endOffset must be greater than startOffset or negative for EOF"
         }
-        val targets = players.distinctBy(ServerPlayer::getUUID)
+        val targets = players.distinctBy(ServerPlayer::getUUID).filter { condition?.test(it) != false }
         if (targets.isEmpty()) return
 
         val serializationOps = targets.first().registryAccess()
@@ -416,6 +486,10 @@ class UpdateBuilder(
             repeatFadeOutOnLoop = fadeOutRepeatsOnLoop,
             emitter = emitter?.serialize(serializationOps),
             range = range,
+            effects = effects,
+            paused = paused,
+            seekSeconds = seekSeconds,
+            targetGroup = targetGroup,
         )
         for (player in targets) {
             PacketDistributor.sendToPlayer(player, payload)

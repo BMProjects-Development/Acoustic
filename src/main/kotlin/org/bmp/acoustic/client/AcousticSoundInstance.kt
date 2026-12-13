@@ -2,6 +2,7 @@ package org.bmp.acoustic.client
 
 import com.mojang.logging.LogUtils
 import net.minecraft.Util
+import net.minecraft.client.Minecraft
 import net.minecraft.client.resources.sounds.Sound
 import net.minecraft.client.resources.sounds.SoundInstance
 import net.minecraft.client.sounds.AudioStream
@@ -10,6 +11,8 @@ import net.minecraft.client.sounds.SoundManager
 import net.minecraft.client.sounds.WeighedSoundEvents
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.util.valueproviders.ConstantFloat
+import net.minecraft.world.phys.Vec3
+import org.bmp.acoustic.AcousticEffects
 import org.bmp.acoustic.AcousticPlaybackSettings
 import org.bmp.acoustic.PlayAcousticSoundPayload
 import org.bmp.acoustic.UpdateAcousticSoundPayload
@@ -40,6 +43,12 @@ class AcousticSoundInstance(
     SoundInstance.createUnseededRandom(),
 ) {
     val instanceId get() = payload.instanceId
+    internal val isSpatialStream get() = payload.spatial != null
+    private var spatialMix = AcousticSpatialMix.NEUTRAL
+    val group get() = payload.group
+    private val control = AcousticPlaybackControl(payload.startAtTick)
+    val isPlaybackPaused get() = control.paused
+    fun consumePauseChange() = control.consumePauseChange()
     val soundId get() = payload.location
     val startOffset get() = playbackSettings.startOffset
     val endOffset get() = playbackSettings.endOffset
@@ -50,7 +59,7 @@ class AcousticSoundInstance(
     val repeatFadeOutOnLoop get() = playbackSettings.repeatFadeOutOnLoop
     val blocksMinecraftMusic get() = exclusive || priority > 0
     val hasStarted get() = started
-    val isReadyForMusicArbitration get() = started && streamReady
+    val isReadyForMusicArbitration get() = started && streamReady && !isPlaybackPaused
 
     @Volatile
     var attenuationDistance: Float = soundRange(payload.range)
@@ -70,6 +79,7 @@ class AcousticSoundInstance(
 
     @Volatile
     private var playbackSettings = AcousticPlaybackSettings.from(payload)
+    internal fun playbackSnapshot() = playbackSettings
 
     @Volatile
     private var stream: OpenALAcousticStream? = null
@@ -81,6 +91,8 @@ class AcousticSoundInstance(
     private var emitterTracker: AcousticEmitterTracker = initialEmitterTracker
 
     private val lifecycleLock = Any()
+    private var effects: AcousticEffects = payload.effects.normalized()
+    private var pendingSeek: Float? = null
 
     private val volumeTransition = AcousticParameterTransition(unitVolume(payload.volume))
     private val pitchTransition = AcousticParameterTransition(playbackPitch(payload.pitch))
@@ -134,6 +146,8 @@ class AcousticSoundInstance(
                     restartLoopCount = true,
                     restartFadeInCycle = true,
                 )
+                stream.updateProcessing(effects, pendingSeek)
+                pendingSeek = null
                 streamReady = true
                 true
             }
@@ -145,7 +159,21 @@ class AcousticSoundInstance(
     internal fun applyUpdate(update: UpdateAcousticSoundPayload): AcousticSoundUpdateImpact {
         val blockedMinecraftMusicBefore = blocksMinecraftMusic
         val priorityBefore = priority
+        val pausedBefore = isPlaybackPaused
         applyPlaybackUpdate(update)
+        update.paused?.let(control::setPaused)
+        if (update.effects != null || update.seekSeconds != null) {
+            synchronized(lifecycleLock) {
+                update.effects?.let { effects = it.normalized() }
+                val seek = update.seekSeconds?.let(::nonNegativeSeconds)
+                val attached = stream
+                if (attached != null) {
+                    attached.updateProcessing(effects, seek)
+                } else if (seek != null) {
+                    pendingSeek = seek
+                }
+            }
+        }
 
         update.range?.let {
             val nextRange = soundRange(it)
@@ -165,27 +193,31 @@ class AcousticSoundInstance(
                 target = unitVolume(it.value),
                 transitionSeconds = nonNegativeSeconds(it.transition),
             )
+            if (stopFadeTicks == 0) volume = volumeTransition.current
         }
         update.pitch?.let {
             pitchTransition.update(
                 target = playbackPitch(it.value),
                 transitionSeconds = nonNegativeSeconds(it.transition),
             )
+            pitch = pitchTransition.current
         }
         return AcousticSoundUpdateImpact(
             musicArbitrationChanged =
-                blockedMinecraftMusicBefore != blocksMinecraftMusic || priorityBefore != priority,
+                blockedMinecraftMusicBefore != blocksMinecraftMusic || priorityBefore != priority ||
+                    pausedBefore != isPlaybackPaused,
         )
     }
 
     fun beginFadeOut(seconds: Float) {
         val ticks = durationTicks(seconds)
-        if (ticks == 0) {
+        if (ticks == 0 || isPlaybackPaused) {
             stopSound()
             finishOnce()
             return
         }
 
+        if (stopFadeTicks - stopFadeElapsedTicks in 1..ticks) return
         stopFadeElapsedTicks = 0
         stopFadeTicks = ticks
         stopFadeStartVolume = volume
@@ -201,6 +233,8 @@ class AcousticSoundInstance(
 
     private fun evaluateStartState(advanceTimeout: Boolean): AcousticSoundStartState {
         if (isStopped) return AcousticSoundStartState.REMOVED
+        val gameTime = payload.startAtTick?.let { Minecraft.getInstance()?.level?.gameTime }
+        if (control.waiting(gameTime)) return AcousticSoundStartState.PENDING
 
         return when (refreshEmitter()) {
             AcousticEmitterState.Relative,
@@ -265,6 +299,7 @@ class AcousticSoundInstance(
             return
         }
 
+        if (isPlaybackPaused && stopFadeTicks == 0) return
         if (stopFadeTicks > 0) {
             stopFadeElapsedTicks++
             val progress = stopFadeElapsedTicks.toFloat() / stopFadeTicks
@@ -287,6 +322,10 @@ class AcousticSoundInstance(
     }
 
     override fun getSound(): Sound = dummySound
+
+    override fun getVolume(): Float = super.getVolume() * spatialMix.gain
+
+    override fun getPitch(): Float = playbackPitch(super.getPitch() * spatialMix.pitch)
 
     override fun canStartSilent(): Boolean = true
 
@@ -365,6 +404,19 @@ class AcousticSoundInstance(
         if (sampled.isSuccess) emitterFailureReported = false
 
         val evaluation = emitterStateMachine.apply(state)
+        val settings = payload.spatial
+        if (settings != null) {
+            when (val lifecycle = evaluation.lifecycle) {
+                AcousticEmitterState.Relative -> spatialMix = AcousticSpatialMix.NEUTRAL
+                is AcousticEmitterState.Available -> {
+                    val camera = Minecraft.getInstance().gameRenderer.mainCamera
+                    spatialMix = AcousticSpatialMix.calculate(
+                        settings, lifecycle.transform, camera.position, camera.entity?.deltaMovement ?: Vec3.ZERO,
+                    )
+                }
+                else -> Unit
+            }
+        }
         evaluation.invalidPosition?.let { position ->
             if (!invalidPositionReported) {
                 invalidPositionReported = true

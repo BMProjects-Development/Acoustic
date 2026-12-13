@@ -92,6 +92,34 @@ class AcousticJavaApiTest {
     }
 
     @Test
+    void reusable3DSourcesHaveIndependentSettings() {
+        var source = AcousticSource3D.at(1.0, 2.0, 3.0).range(42F).doppler()
+            .cone(15F, 60F, 0.1F, new Vec3(0, 0, 1));
+        var play = AcousticApi.play3D(TEST_SOUND, source, List.of());
+        assertEquals(42F, play.getRange());
+        assertEquals(1F, play.getSpatial().getDoppler());
+        assertEquals(0.1F, play.getSpatial().getOuterGain());
+        AcousticApi.play3D(TEST_SOUND, source.range(8F)).loop().execute();
+        assertEquals(42F, source.getRange());
+        play.execute();
+    }
+
+    @Test
+    void groupAndEffectControlsAreAvailableFromJava() {
+        AcousticEffects preset = AcousticEffects.CAVE.tremolo(4F, 0.7F).balance(-0.4F);
+        SoundBuilder play = AcousticApi.play(TEST_SOUND, List.of())
+            .group(TEST_ATTACHMENT).startAt(400L).effects(preset);
+        assertEquals(preset, play.getEffects());
+        assertEquals(400L, play.getStartAtTick());
+        play.execute();
+
+        AcousticApi.updateGroup(TEST_ATTACHMENT, List.of()).pause().condition(player -> true).execute();
+        AcousticApi.updateGroup(TEST_ATTACHMENT).seek(3F).effects(AcousticEffects.RADIO).resume().execute();
+        AcousticApi.update("java-api").rewind().clearEffects().execute();
+        AcousticApi.stopGroup(TEST_ATTACHMENT, List.of()).condition(player -> true).fadeOut(1F).execute();
+    }
+
+    @Test
     void customClientEmitterTrackerCanUseJavaLambda() {
         AcousticEmitterType<String> type = new AcousticEmitterType<>(
             ResourceLocation.fromNamespaceAndPath("acoustic", "java-client-emitter"),

@@ -131,10 +131,26 @@ public abstract class MixinSoundEngine {
         if (!paused) {
             for (SoundInstance instance : instanceToChannel.keySet()) {
                 if (instance instanceof AcousticSoundInstance acoustic) {
+                    if (acoustic.consumePauseChange() && !acoustic.isStopped()) {
+                        boolean pause = acoustic.isPlaybackPaused();
+                        instanceToChannel.get(instance).execute(channel -> {
+                            if (pause) channel.pause();
+                            else channel.unpause();
+                        });
+                    }
                     acoustic$syncUnclampedVolume(acoustic);
                 }
             }
         }
+    }
+
+    @Inject(method = "resume", at = @At("TAIL"))
+    private void acoustic$restorePausedChannels(CallbackInfo ci) {
+        instanceToChannel.forEach((instance, handle) -> {
+            if (instance instanceof AcousticSoundInstance acoustic && acoustic.isPlaybackPaused()) {
+                handle.execute(channel -> channel.pause());
+            }
+        });
     }
 
     @Inject(method = "updateSource", at = @At("HEAD"))

@@ -19,6 +19,9 @@ class AcousticPlaybackTimeline(
     val fadeInSamples: Int = secondsToSample(fadeInSeconds).coerceAtLeast(0)
     val fadeOutSamples: Int = secondsToSample(fadeOutSeconds).coerceAtLeast(0)
 
+    fun seekSample(seconds: Float): Int =
+        secondsToSample(seconds).coerceIn(segmentStartSample, maxOf(segmentStartSample, segmentEndSample - 1))
+
     fun volumeFactor(sample: Int, segmentIndex: Int = 0, isFinalSegment: Boolean = true): Float {
         val relativeSample = sample - segmentStartSample
         if (relativeSample !in 0 until segmentLengthSamples) return 0f

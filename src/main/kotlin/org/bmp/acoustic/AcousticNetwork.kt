@@ -6,6 +6,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.nbt.NbtOps
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.sounds.SoundSource
+import net.minecraft.world.phys.Vec3
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
@@ -14,7 +15,7 @@ import org.bmp.acoustic.source.AcousticEmitters
 import org.bmp.acoustic.source.SerializedAcousticEmitter
 import kotlin.jvm.JvmStatic
 
-private const val NETWORK_VERSION = "3"
+private const val NETWORK_VERSION = "4"
 
 /**
  * @param instanceId unique ID used to stop this specific playback instance
@@ -29,7 +30,7 @@ private const val NETWORK_VERSION = "3"
  * @param priorityFadeOut fade-out duration in seconds for displaced music
  * @param category the Minecraft mixer category for this playback
  */
-data class PlayAcousticSoundPayload(
+data class PlayAcousticSoundPayload @JvmOverloads constructor(
     val instanceId: String,
     val location: ResourceLocation,
     val loopCount: Int,
@@ -48,6 +49,10 @@ data class PlayAcousticSoundPayload(
     val range: Float = DEFAULT_SOUND_RANGE,
     val sourceTimeout: Float = DEFAULT_SOURCE_TIMEOUT,
     val category: SoundSource = SoundSource.MASTER,
+    val effects: AcousticEffects = AcousticEffects.NONE,
+    val group: ResourceLocation? = null,
+    val startAtTick: Long? = null,
+    val spatial: AcousticSpatialSettings? = null,
 ) : CustomPacketPayload {
 
     companion object {
@@ -75,6 +80,10 @@ data class PlayAcousticSoundPayload(
                     range = buf.readFloat(),
                     sourceTimeout = buf.readFloat(),
                     category = buf.readEnum(SoundSource::class.java),
+                    effects = buf.readEffects() ?: AcousticEffects.NONE,
+                    group = if (buf.readBoolean()) buf.readResourceLocation() else null,
+                    startAtTick = if (buf.readBoolean()) buf.readLong() else null,
+                    spatial = buf.readSpatialSettings(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: PlayAcousticSoundPayload) {
@@ -96,6 +105,12 @@ data class PlayAcousticSoundPayload(
                     buf.writeFloat(v.range)
                     buf.writeFloat(v.sourceTimeout)
                     buf.writeEnum(v.category)
+                    buf.writeEffects(v.effects.takeUnless { it == AcousticEffects.NONE })
+                    buf.writeBoolean(v.group != null)
+                    v.group?.let { buf.writeResourceLocation(it) }
+                    buf.writeBoolean(v.startAtTick != null)
+                    v.startAtTick?.let { buf.writeLong(it) }
+                    buf.writeSpatialSettings(v.spatial)
                 }
             }
     }
@@ -106,9 +121,10 @@ data class PlayAcousticSoundPayload(
 /**
  * @param fadeOut fade-out duration in seconds; 0 = stop immediately
  */
-data class StopAcousticSoundPayload(
+data class StopAcousticSoundPayload @JvmOverloads constructor(
     val instanceId: String,
     val fadeOut: Float,
+    val targetGroup: Boolean = false,
 ) : CustomPacketPayload {
 
     companion object {
@@ -120,11 +136,13 @@ data class StopAcousticSoundPayload(
                 override fun decode(buf: RegistryFriendlyByteBuf) = StopAcousticSoundPayload(
                     instanceId = buf.readUtf(),
                     fadeOut = buf.readFloat(),
+                    targetGroup = buf.readBoolean(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: StopAcousticSoundPayload) {
                     buf.writeUtf(v.instanceId)
                     buf.writeFloat(v.fadeOut)
+                    buf.writeBoolean(v.targetGroup)
                 }
             }
     }
@@ -132,7 +150,7 @@ data class StopAcousticSoundPayload(
     override fun type() = ID
 }
 
-data class UpdateAcousticSoundPayload(
+data class UpdateAcousticSoundPayload @JvmOverloads constructor(
     val instanceId: String,
     val loopCount: Int?,
     val startOffset: Float?,
@@ -148,16 +166,20 @@ data class UpdateAcousticSoundPayload(
     val repeatFadeOutOnLoop: Boolean? = null,
     val emitter: SerializedAcousticEmitter? = null,
     val range: Float? = null,
+    val effects: AcousticEffects? = null,
+    val paused: Boolean? = null,
+    val seekSeconds: Float? = null,
+    val targetGroup: Boolean = false,
 ) : CustomPacketPayload {
 
     fun hasPlaybackSettingsUpdate(): Boolean =
         loopCount != null ||
-            startOffset != null ||
-            endOffset != null ||
-            fadeIn != null ||
-            fadeOut != null ||
-            repeatFadeInOnLoop != null ||
-            repeatFadeOutOnLoop != null
+                startOffset != null ||
+                endOffset != null ||
+                fadeIn != null ||
+                fadeOut != null ||
+                repeatFadeInOnLoop != null ||
+                repeatFadeOutOnLoop != null
 
     companion object {
         val ID = CustomPacketPayload.Type<UpdateAcousticSoundPayload>(
@@ -181,6 +203,10 @@ data class UpdateAcousticSoundPayload(
                     repeatFadeOutOnLoop = buf.readNullableBoolean(),
                     emitter = buf.readNullableSerializedEmitter(),
                     range = buf.readNullableFloat(),
+                    effects = buf.readEffects(),
+                    paused = buf.readNullableBoolean(),
+                    seekSeconds = buf.readNullableFloat(),
+                    targetGroup = buf.readBoolean(),
                 )
 
                 override fun encode(buf: RegistryFriendlyByteBuf, v: UpdateAcousticSoundPayload) {
@@ -199,11 +225,62 @@ data class UpdateAcousticSoundPayload(
                     buf.writeNullableBoolean(v.repeatFadeOutOnLoop)
                     buf.writeNullableSerializedEmitter(v.emitter)
                     buf.writeNullableFloat(v.range)
+                    buf.writeEffects(v.effects)
+                    buf.writeNullableBoolean(v.paused)
+                    buf.writeNullableFloat(v.seekSeconds)
+                    buf.writeBoolean(v.targetGroup)
                 }
             }
     }
 
     override fun type() = ID
+}
+
+private fun RegistryFriendlyByteBuf.readSpatialSettings(): AcousticSpatialSettings? =
+    if (readBoolean()) AcousticSpatialSettings(
+        doppler = readFloat(),
+        innerDegrees = readFloat(),
+        outerDegrees = readFloat(),
+        outerGain = readFloat(),
+        forward = if (readBoolean()) Vec3(readDouble(), readDouble(), readDouble()) else null,
+    ) else null
+
+private fun RegistryFriendlyByteBuf.writeSpatialSettings(value: AcousticSpatialSettings?) {
+    writeBoolean(value != null)
+    if (value == null) return
+    writeFloat(value.doppler)
+    writeFloat(value.innerDegrees)
+    writeFloat(value.outerDegrees)
+    writeFloat(value.outerGain)
+    writeBoolean(value.forward != null)
+    value.forward?.let {
+        writeDouble(it.x)
+        writeDouble(it.y)
+        writeDouble(it.z)
+    }
+}
+
+private fun RegistryFriendlyByteBuf.readEffects(): AcousticEffects? =
+    if (readBoolean()) AcousticEffects(
+        highPassHz = readFloat(),
+        lowPassHz = readFloat(),
+        balance = readFloat(),
+        echoSeconds = readFloat(),
+        echoMix = readFloat(),
+        tremoloHz = readFloat(),
+        tremoloDepth = readFloat(),
+    ).normalized() else null
+
+private fun RegistryFriendlyByteBuf.writeEffects(value: AcousticEffects?) {
+    writeBoolean(value != null)
+    if (value == null) return
+    writeFloat(value.highPassHz)
+    writeFloat(value.lowPassHz)
+    writeFloat(value.balance)
+    writeFloat(value.echoSeconds)
+    writeFloat(value.echoMix)
+    writeFloat(value.tremoloHz)
+    writeFloat(value.tremoloDepth)
 }
 
 private fun RegistryFriendlyByteBuf.readNullableInt(): Int? =

@@ -22,6 +22,14 @@ public final class AcousticApi {
         return soundManager().play(sound, copyPlayers(players));
     }
 
+    public static SoundBuilder play3D(ResourceLocation sound, AcousticSource3D source, ServerPlayer... players) {
+        return soundManager().play3D(sound, source, copyPlayers(players));
+    }
+
+    public static SoundBuilder play3D(ResourceLocation sound, AcousticSource3D source, Collection<? extends ServerPlayer> players) {
+        return soundManager().play3D(sound, source, copyPlayers(players));
+    }
+
     public static SoundBuilder play(ResourceLocation sound, Collection<? extends ServerPlayer> players) {
         Objects.requireNonNull(sound, "sound");
         return soundManager().play(sound, copyPlayers(players));
@@ -45,6 +53,22 @@ public final class AcousticApi {
     public static UpdateBuilder update(String instanceId, Collection<? extends ServerPlayer> players) {
         Objects.requireNonNull(instanceId, "instanceId");
         return soundManager().update(instanceId, copyPlayers(players));
+    }
+
+    public static UpdateBuilder updateGroup(ResourceLocation group, ServerPlayer... players) {
+        return soundManager().updateGroup(group, copyPlayers(players));
+    }
+
+    public static UpdateBuilder updateGroup(ResourceLocation group, Collection<? extends ServerPlayer> players) {
+        return soundManager().updateGroup(group, copyPlayers(players));
+    }
+
+    public static StopBuilder stopGroup(ResourceLocation group, ServerPlayer... players) {
+        return soundManager().stopGroup(group, copyPlayers(players));
+    }
+
+    public static StopBuilder stopGroup(ResourceLocation group, Collection<? extends ServerPlayer> players) {
+        return soundManager().stopGroup(group, copyPlayers(players));
     }
 
     private static List<ServerPlayer> copyPlayers(ServerPlayer[] players) {

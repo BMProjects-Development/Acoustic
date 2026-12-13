@@ -187,7 +187,9 @@ private class EntityEmitterTracker(
                 AcousticEmitterState.Pending
             }
         foundPosition = true
-        return resolvedPosition.available(resolved.deltaMovement)
+        return AcousticEmitterState.Available(
+            AcousticEmitterTransform(resolvedPosition, resolved.deltaMovement, resolved.getViewVector(context.partialTick))
+        )
     }
 
     private fun resolveEntity(): Entity? {

@@ -14,15 +14,24 @@ import java.util.concurrent.ConcurrentHashMap
 
 private val LOGGER = LogUtils.getLogger()
 
+/** Snapshot membership before applying updates that can stop other sounds. */
+internal inline fun <T : Any> Map<String, T>.selectTargets(
+    id: String,
+    targetGroup: Boolean,
+    groupOf: (T) -> ResourceLocation?,
+): List<T> {
+    if (!targetGroup) return listOfNotNull(get(id))
+    val group = ResourceLocation.tryParse(id) ?: return emptyList()
+    return values.filter { groupOf(it) == group }
+}
+
 object AcousticClientManager {
     private val activeSounds = ConcurrentHashMap<String, AcousticSoundInstance>()
 
     fun handlePlaySound(payload: PlayAcousticSoundPayload) {
-        activeSounds.remove(payload.instanceId)?.let { disposeSound(it, stop = true) }
-
         val emitterTracker = AcousticClientEmitters.create(payload.emitter) ?: return
         val instance = AcousticSoundInstance(payload, emitterTracker)
-        activeSounds[payload.instanceId] = instance
+        activeSounds.put(payload.instanceId, instance)?.let { disposeSound(it, stop = true) }
 
         when (instance.resolveStartState()) {
             AcousticSoundStartState.READY -> startSound(payload.instanceId, instance)
@@ -31,23 +40,27 @@ object AcousticClientManager {
         }
     }
 
+    private fun targets(id: String, targetGroup: Boolean) =
+        activeSounds.selectTargets(id, targetGroup) { it.group }
+
     fun handleStopSound(payload: StopAcousticSoundPayload) {
-        val instance = activeSounds[payload.instanceId] ?: return
-        if (!instance.hasStarted) {
-            removeSound(payload.instanceId, instance)
-        } else if (payload.fadeOut > 0f) {
-            instance.beginFadeOut(payload.fadeOut)
-        } else {
-            activeSounds.remove(payload.instanceId, instance)
-            disposeSound(instance, stop = true)
+        for (instance in targets(payload.instanceId, payload.targetGroup)) {
+            if (!instance.hasStarted) {
+                removeSound(instance.instanceId, instance)
+            } else if (payload.fadeOut > 0f) {
+                instance.beginFadeOut(payload.fadeOut)
+            } else if (activeSounds.remove(instance.instanceId, instance)) {
+                disposeSound(instance, stop = true)
+            }
         }
     }
 
     fun handleUpdateSound(payload: UpdateAcousticSoundPayload) {
-        val instance = activeSounds[payload.instanceId] ?: return
-        val impact = instance.applyUpdate(payload)
-        if (impact.musicArbitrationChanged) {
-            reconcileUpdatedSound(payload.instanceId, instance)
+        val changed = targets(payload.instanceId, payload.targetGroup).filter {
+            it.applyUpdate(payload).musicArbitrationChanged
+        }
+        for (instance in changed) {
+            reconcileUpdatedSound(instance.instanceId, instance)
         }
     }
 
@@ -121,7 +134,11 @@ object AcousticClientManager {
     }
 
     fun getActiveCount(): Int = activeSounds.values.count(AcousticSoundInstance::hasStarted)
-    fun isPlaying(instanceId: String): Boolean = activeSounds[instanceId]?.hasStarted == true
+    fun isPlaying(instanceId: String): Boolean =
+        activeSounds[instanceId]?.let { it.hasStarted && !it.isPlaybackPaused } == true
+    fun isPaused(instanceId: String): Boolean = activeSounds[instanceId]?.isPlaybackPaused == true
+    fun groupMembers(group: ResourceLocation): List<String> =
+        activeSounds.values.filter { it.group == group }.map { it.instanceId }
 
     fun shouldBlockMinecraftMusic(): Boolean =
         AcousticMusicArbitration.shouldBlockMinecraftMusic(activeMusicStates())

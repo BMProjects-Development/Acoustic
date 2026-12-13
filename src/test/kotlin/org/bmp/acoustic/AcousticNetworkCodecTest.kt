@@ -14,6 +14,7 @@ import org.bmp.acoustic.source.ListenerEmitterData
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class AcousticNetworkCodecTest {
     @Test
@@ -44,6 +45,10 @@ class AcousticNetworkCodecTest {
         assertEquals(31f, decoded.range)
         assertEquals(0.025f, decoded.sourceTimeout)
         assertEquals(SoundSource.MASTER, decoded.category)
+        assertEquals(AcousticEffects.NONE, decoded.effects)
+        assertNull(decoded.group)
+        assertNull(decoded.startAtTick)
+        assertNull(decoded.spatial)
     }
 
     @Test
@@ -66,6 +71,10 @@ class AcousticNetworkCodecTest {
             range = 48f,
             sourceTimeout = 7f,
             category = SoundSource.PLAYERS,
+            group = ResourceLocation.fromNamespaceAndPath("acoustic", "music"),
+            effects = AcousticEffects.RADIO.echo(0.25f, 0.4f).tremolo(5f, 0.2f).balance(-0.2f),
+            startAtTick = 8_000_000_000L,
+            spatial = AcousticSpatialSettings(1.5f, 20f, 60f, 0.25f, Vec3(1.0, 0.0, 1.0)),
         )
 
         val decoded = roundTrip(payload, PlayAcousticSoundPayload.CODEC)
@@ -78,6 +87,10 @@ class AcousticNetworkCodecTest {
         assertEquals(48f, decoded.range)
         assertEquals(7f, decoded.sourceTimeout)
         assertEquals(SoundSource.PLAYERS, decoded.category)
+        assertEquals(payload.effects, decoded.effects)
+        assertEquals(payload.group, decoded.group)
+        assertEquals(payload.startAtTick, decoded.startAtTick)
+        assertEquals(payload.spatial, decoded.spatial)
     }
 
     @Test
@@ -105,6 +118,29 @@ class AcousticNetworkCodecTest {
         assertNotNull(decoded.emitter)
         assertEquals(emitter.typeId, decoded.emitter.typeId)
         assertEquals(64f, decoded.range)
+        assertNull(decoded.effects)
+        assertNull(decoded.paused)
+        assertNull(decoded.seekSeconds)
+        assertEquals(false, decoded.targetGroup)
+        val controls = payload.copy(
+            effects = AcousticEffects.NONE,
+            paused = false,
+            seekSeconds = 0f,
+            targetGroup = true,
+        )
+        val updated = roundTrip(controls, UpdateAcousticSoundPayload.CODEC)
+        assertEquals(AcousticEffects.NONE, updated.effects)
+        assertEquals(false, updated.paused)
+        assertEquals(0f, updated.seekSeconds)
+        assertEquals(true, updated.targetGroup)
+    }
+
+    @Test
+    fun `group stop cannot be confused with an identically named sound`() {
+        for (group in listOf(true, false)) {
+            val stop = StopAcousticSoundPayload("acoustic:music", 1.5f, group)
+            assertEquals(stop, roundTrip(stop, StopAcousticSoundPayload.CODEC))
+        }
     }
 
     private fun <T : Any> roundTrip(
@@ -118,7 +154,7 @@ class AcousticNetworkCodecTest {
         )
         return try {
             codec.encode(buffer, value)
-            codec.decode(buffer)
+            codec.decode(buffer).also { assertEquals(0, buffer.readableBytes()) }
         } finally {
             buffer.release()
         }
