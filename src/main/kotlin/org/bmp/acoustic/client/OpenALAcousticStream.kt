@@ -131,6 +131,10 @@ class OpenALAcousticStream internal constructor(
         }
     }
 
+    internal fun hasPlayableSegment(): Boolean = synchronized(playbackLock) {
+        !isClosed && !decodedEndReached && (timeline?.segmentLengthSamples ?: 0) > 0
+    }
+
     internal fun updateProcessing(effects: AcousticEffects, seekSeconds: Float?) {
         synchronized(playbackLock) {
             if (isClosed || handle == 0L) return

@@ -2,6 +2,7 @@ package org.bmp.acoustic.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.audio.Channel;
 import net.minecraft.client.Camera;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.ChannelAccess;
@@ -148,7 +149,7 @@ public abstract class MixinSoundEngine {
     private void acoustic$restorePausedChannels(CallbackInfo ci) {
         instanceToChannel.forEach((instance, handle) -> {
             if (instance instanceof AcousticSoundInstance acoustic && acoustic.isPlaybackPaused()) {
-                handle.execute(channel -> channel.pause());
+                handle.execute(Channel::pause);
             }
         });
     }

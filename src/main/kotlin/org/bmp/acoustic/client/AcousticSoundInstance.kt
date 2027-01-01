@@ -140,7 +140,6 @@ class AcousticSoundInstance(
             if (disposed) {
                 false
             } else {
-                this.stream = stream
                 stream.updatePlaybackSettings(
                     settings = playbackSettings,
                     restartLoopCount = true,
@@ -148,6 +147,11 @@ class AcousticSoundInstance(
                 )
                 stream.updateProcessing(effects, pendingSeek)
                 pendingSeek = null
+                if (!stream.hasPlayableSegment()) {
+                    onStreamFailed()
+                    return@synchronized false
+                }
+                this.stream = stream
                 streamReady = true
                 true
             }

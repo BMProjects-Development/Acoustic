@@ -125,20 +125,17 @@ private fun <T : Any> createTracker(
     ops: DynamicOps<Tag>,
     factory: (T) -> AcousticEmitterTracker,
 ): AcousticEmitterTracker? {
-    val data = type.codec.parse(ops, encodedData)
-        .resultOrPartial { error ->
-            LOGGER.error("Failed to decode acoustic emitter {}: {}", type.id, error)
+    return try {
+        val result = type.codec.parse(ops, encodedData)
+        result.error().ifPresent { error ->
+            LOGGER.error("Failed to decode acoustic emitter {}: {}", type.id, error.message())
         }
-        .orElse(null)
-        ?: return null
-
-    return runCatching {
+        val data = result.result().orElse(null) ?: return null
         requireNotNull(factory(data)) { "Acoustic emitter factory ${type.id} returned null" }
+    } catch (error: Exception) {
+        LOGGER.error("Failed to decode or create tracker for acoustic emitter {}", type.id, error)
+        null
     }
-        .onFailure { error ->
-            LOGGER.error("Failed to create tracker for acoustic emitter {}", type.id, error)
-        }
-        .getOrNull()
 }
 
 private class ConstantEmitterTracker(

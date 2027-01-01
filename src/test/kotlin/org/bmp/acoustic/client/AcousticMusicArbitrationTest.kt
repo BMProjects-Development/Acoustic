@@ -162,4 +162,35 @@ class AcousticMusicArbitrationTest {
         assertTrue(decision.shouldPlay)
         assertEquals(emptySet(), decision.fadeOutInstanceIds)
     }
+
+    @Test
+    fun `group promotion and resume choose the same winner in every order`() {
+        val a = AcousticMusicState("a", true, 5)
+        val b = AcousticMusicState("b", true, 5)
+        val incumbent = AcousticMusicState("old", true, 2)
+        val sounds = listOf(a, b, incumbent)
+        for (first in sounds) {
+            val rest = sounds - first
+            for (order in listOf(rest, rest.reversed())) {
+                val snapshot = listOf(first) + order
+                val result = AcousticMusicArbitration.planUpdates(snapshot, snapshot.map { it.instanceId }.toSet() - "old")
+                assertEquals(AcousticMusicDecision(true, setOf("old")), result["a"])
+                assertEquals(AcousticMusicDecision(false, emptySet()), result["b"])
+            }
+        }
+    }
+
+    @Test
+    fun `external equal or higher music survives group resume`() {
+        for (priority in listOf(5, 6)) {
+            val sounds = listOf(
+                AcousticMusicState("a", true, 5),
+                AcousticMusicState("b", true, 4),
+                AcousticMusicState("old", true, priority),
+            )
+            val result = AcousticMusicArbitration.planUpdates(sounds, setOf("a", "b"))
+            assertEquals(setOf("a", "b"), result.keys)
+            assertTrue(result.values.all { !it.shouldPlay && it.fadeOutInstanceIds.isEmpty() })
+        }
+    }
 }

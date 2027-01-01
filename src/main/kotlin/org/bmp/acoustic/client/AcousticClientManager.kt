@@ -59,9 +59,7 @@ object AcousticClientManager {
         val changed = targets(payload.instanceId, payload.targetGroup).filter {
             it.applyUpdate(payload).musicArbitrationChanged
         }
-        for (instance in changed) {
-            reconcileUpdatedSound(instance.instanceId, instance)
-        }
+        reconcileUpdatedSounds(changed)
     }
 
     fun onSoundFinished(instanceId: String, instance: AcousticSoundInstance) {
@@ -79,7 +77,7 @@ object AcousticClientManager {
 
     fun handleStreamReady(instance: AcousticSoundInstance) {
         if (activeSounds[instance.instanceId] !== instance || !instance.isReadyForMusicArbitration) return
-        reconcileUpdatedSound(instance.instanceId, instance)
+        reconcileUpdatedSounds(listOf(instance))
     }
 
     fun syncWithSoundEngine(liveInstances: Collection<SoundInstance>, paused: Boolean) {
@@ -182,23 +180,19 @@ object AcousticClientManager {
         Minecraft.getInstance().soundManager.play(instance)
     }
 
-    private fun reconcileUpdatedSound(instanceId: String, instance: AcousticSoundInstance) {
-        if (activeSounds[instanceId] !== instance || !instance.isReadyForMusicArbitration) return
-
-        val decision = AcousticMusicArbitration.planUpdate(
-            activeSounds = activeMusicStates(),
-            updatedSound = instance.musicState(instanceId),
-        )
-        if (activeSounds[instanceId] !== instance || !instance.isReadyForMusicArbitration) return
-
-        if (!decision.shouldPlay) {
-            if (activeSounds.remove(instanceId, instance)) {
+    private fun reconcileUpdatedSounds(changed: List<AcousticSoundInstance>) {
+        if (changed.isEmpty()) return
+        val updated = changed.filter { activeSounds[it.instanceId] === it }.associateBy { it.instanceId }
+        val decisions = AcousticMusicArbitration.planUpdates(activeMusicStates(), updated.keys)
+        for ((id, decision) in decisions) {
+            val instance = updated.getValue(id)
+            if (activeSounds[id] !== instance || !instance.isReadyForMusicArbitration) continue
+            if (decision.shouldPlay) {
+                fadeOutSounds(decision.fadeOutInstanceIds, instance.priorityFadeOutSeconds)
+            } else if (activeSounds.remove(id, instance)) {
                 disposeSound(instance, stop = true)
             }
-            return
         }
-
-        fadeOutSounds(decision.fadeOutInstanceIds, instance.priorityFadeOutSeconds)
     }
 
     private fun removeSound(instanceId: String, instance: AcousticSoundInstance) {
@@ -211,10 +205,4 @@ object AcousticClientManager {
         if (stop) instance.stopSound()
         instance.dispose()
     }
-
-    private fun AcousticSoundInstance.musicState(instanceId: String) = AcousticMusicState(
-        instanceId = instanceId,
-        blocksMinecraftMusic = blocksMinecraftMusic,
-        priority = priority,
-    )
 }

@@ -34,6 +34,21 @@ object AcousticMusicArbitration {
         priority = updatedSound.priority,
     )
 
+    internal fun planUpdates(
+        activeSounds: List<AcousticMusicState>,
+        updatedIds: Set<String>,
+    ): Map<String, AcousticMusicDecision> {
+        val candidates = activeSounds.filter { it.instanceId in updatedIds && it.blocksMinecraftMusic }
+        // A packet has no arrival order. Break ties by ID, keeping equal-priority incumbents first.
+        val winner = candidates.minWithOrNull(
+            compareByDescending<AcousticMusicState> { it.normalizedPriority }.thenBy { it.instanceId },
+        ) ?: return emptyMap()
+        val decision = planUpdate(activeSounds.filterNot { it.instanceId in updatedIds }, winner)
+        return candidates.associate {
+            it.instanceId to if (it == winner) decision else AcousticMusicDecision(false, emptySet())
+        }
+    }
+
     private fun planCandidate(
         activeSounds: Iterable<AcousticMusicState>,
         managedMusic: Boolean,
